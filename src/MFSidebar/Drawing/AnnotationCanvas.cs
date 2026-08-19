@@ -28,6 +28,11 @@ public class AnnotationCanvas : Control
     private bool _isDrawing;
     private Point _dragStart;
 
+    // 端点编辑态：标注完成后对 Arrow/Line/Wave 显示端点圆圈，点击圆圈拖动调整方向/长度。
+    private ShapeAnnotation? _editing;
+    private bool _isDraggingEndpoint;
+    private bool _dragStartEndpoint;
+
     /// <summary>文字工具下用户点击屏幕某点（请求显示文本输入框），参数为画布坐标。</summary>
     public event Action<Point>? TextPointRequested;
 
@@ -60,6 +65,15 @@ public class AnnotationCanvas : Control
             DrawAnnotation(dc, a);
         if (_current != null)
             DrawAnnotation(dc, _current);
+
+        // 绘制编辑态标注的端点圆圈
+        if (_editing != null)
+        {
+            var epBrush = new SolidColorBrush(Colors.White);
+            var epPen = new Pen(new SolidColorBrush(_editing.Color), 2);
+            dc.DrawEllipse(epBrush, epPen, _editing.Start, 6, 6);
+            dc.DrawEllipse(epBrush, epPen, _editing.End, 6, 6);
+        }
     }
 
     // ---------- 绘制 ----------
@@ -103,7 +117,7 @@ public class AnnotationCanvas : Control
             dc.DrawLine(pen, pts[i], pts[i + 1]);
     }
 
-    /// <summary>箭头：主线（圆头）+ 实心箭头三角形（与 HTML 版视觉一致：headLen=24+3s, spread=0.42）。</summary>
+    /// <summary>矛头形箭头（三叉戟）：主线 + End 端三条向后张开的矛头线（中杆 + 左右翼）。随箭杆方向旋转，单向。</summary>
     private static void DrawArrow(DrawingContext dc, ArrowAnnotation a)
     {
         var brush = new SolidColorBrush(a.Color);
@@ -113,23 +127,23 @@ public class AnnotationCanvas : Control
             EndLineCap = PenLineCap.Round,
             LineJoin = PenLineJoin.Round
         };
-        dc.DrawLine(pen, a.Start, a.End);
+        dc.DrawLine(pen, a.Start, a.End); // 箭杆
 
         double angle = Math.Atan2(a.End.Y - a.Start.Y, a.End.X - a.Start.X);
-        double headLen = 24 + a.Size * 3;
-        double spread = 0.42;
-        var p1 = new Point(a.End.X - headLen * Math.Cos(angle - spread), a.End.Y - headLen * Math.Sin(angle - spread));
-        var p2 = new Point(a.End.X - headLen * Math.Cos(angle + spread), a.End.Y - headLen * Math.Sin(angle + spread));
+        double headLen = 24 + a.Size * 3;    // 矛头长度
+        double shaftLen = headLen * 1.3;     // 中间矛杆（略长，突出后缘）
+        double wing = headLen * 0.5;         // 左右翼张开宽度
+        double dx = Math.Cos(angle), dy = Math.Sin(angle); // 沿箭杆单位方向
+        double px = -dy, py = dx;            // 垂直方向
 
-        var geo = new StreamGeometry();
-        using (var gc = geo.Open())
-        {
-            gc.BeginFigure(a.End, true, true);
-            gc.LineTo(p1, true, false);
-            gc.LineTo(p2, true, false);
-        }
-        geo.Freeze();
-        dc.DrawGeometry(brush, new Pen(brush, Math.Max(2, a.Size)), geo);
+        var midTail = new Point(a.End.X - dx * shaftLen, a.End.Y - dy * shaftLen);   // 中杆尾
+        var rearL = new Point(a.End.X - dx * headLen + px * wing, a.End.Y - dy * headLen + py * wing); // 左翼
+        var rearR = new Point(a.End.X - dx * headLen - px * wing, a.End.Y - dy * headLen - py * wing); // 右翼
+
+        // 三条矛头线：中杆 + 左右翼
+        dc.DrawLine(pen, a.End, midTail);
+        dc.DrawLine(pen, a.End, rearL);
+        dc.DrawLine(pen, a.End, rearR);
     }
 
     private static void DrawRect(DrawingContext dc, RectAnnotation a)
@@ -279,6 +293,23 @@ public class AnnotationCanvas : Control
             return;
         }
 
+        // 端点编辑态：若命中 _editing 的某个端点圆圈，进入端点拖动；否则点击空白取消编辑态。
+        if (_editing != null)
+        {
+            if (Distance(p, _editing.Start) <= 12)
+            {
+                _isDraggingEndpoint = true; _dragStartEndpoint = true;
+                CaptureMouse(); Log("EDIT start endpoint"); InvalidateVisual(); return;
+            }
+            if (Distance(p, _editing.End) <= 12)
+            {
+                _isDraggingEndpoint = true; _dragStartEndpoint = false;
+                CaptureMouse(); Log("EDIT end endpoint"); InvalidateVisual(); return;
+            }
+            // 点击空白：取消编辑态（同时允许开始画新标注）
+            _editing = null; Log("EDIT cancelled"); InvalidateVisual();
+        }
+
         _isDrawing = true;
         _dragStart = p;
         CaptureMouse();
@@ -320,6 +351,15 @@ public class AnnotationCanvas : Control
         base.OnMouseMove(e);
         var pos = e.GetPosition(this);
 
+        // 端点拖动：更新编辑标注的 Start 或 End
+        if (_isDraggingEndpoint && _editing != null)
+        {
+            if (_dragStartEndpoint) _editing.Start = pos;
+            else _editing.End = pos;
+            InvalidateVisual();
+            return;
+        }
+
         if (Tool == AnnoTool.Pen && _isDrawing && _current is StrokeAnnotation s)
         {
             s.Points.Add(pos);
@@ -340,6 +380,17 @@ public class AnnotationCanvas : Control
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonUp(e);
+
+        // 端点拖动结束（优先于 !_isDrawing 判断：编辑拖动时 _isDrawing=false，
+        // 若放在后面会被跳过，从而 _isDraggingEndpoint 长期留 true 导致后续点击被误命中端点）
+        if (_isDraggingEndpoint)
+        {
+            _isDraggingEndpoint = false;
+            ReleaseMouseCapture();
+            InvalidateVisual();
+            return;
+        }
+
         if (!_isDrawing) return;
 
         _isDrawing = false;
@@ -360,6 +411,19 @@ public class AnnotationCanvas : Control
             else
             {
                 Annotations.Add(_current);
+            }
+
+            // 完成后，对箭头/直线/波浪线进入端点编辑态
+            if (_current is ShapeAnnotation shp
+                && Distance(shp.Start, shp.End) >= 4
+                && (shp is ArrowAnnotation || shp is LineAnnotation || shp is WaveAnnotation))
+            {
+                _editing = shp;
+                Log("EDIT enabled");
+            }
+            else
+            {
+                _editing = null;
             }
             _current = null;
         }
@@ -455,15 +519,21 @@ public class AnnotationCanvas : Control
 
     private bool ArrowHit(ArrowAnnotation a, Point p, double r)
     {
-        if (DistanceToSegment(p, a.Start, a.End) <= r) return true;
+        if (DistanceToSegment(p, a.Start, a.End) <= r) return true; // 箭杆
 
-        // 箭头三角形命中（与绘制参数一致：headLen=24+3s, spread=0.42）
+        // 矛头三条线命中（与绘制参数一致）
         double angle = Math.Atan2(a.End.Y - a.Start.Y, a.End.X - a.Start.X);
         double headLen = 24 + a.Size * 3;
-        double spread = 0.42;
-        var p1 = new Point(a.End.X - headLen * Math.Cos(angle - spread), a.End.Y - headLen * Math.Sin(angle - spread));
-        var p2 = new Point(a.End.X - headLen * Math.Cos(angle + spread), a.End.Y - headLen * Math.Sin(angle + spread));
-        return PointInTriangle(p, a.End, p1, p2);
+        double shaftLen = headLen * 1.3;
+        double wing = headLen * 0.5;
+        double dx = Math.Cos(angle), dy = Math.Sin(angle);
+        double px = -dy, py = dx;
+        var midTail = new Point(a.End.X - dx * shaftLen, a.End.Y - dy * shaftLen);
+        var rearL = new Point(a.End.X - dx * headLen + px * wing, a.End.Y - dy * headLen + py * wing);
+        var rearR = new Point(a.End.X - dx * headLen - px * wing, a.End.Y - dy * headLen - py * wing);
+        return DistanceToSegment(p, a.End, midTail) <= r
+            || DistanceToSegment(p, a.End, rearL) <= r
+            || DistanceToSegment(p, a.End, rearR) <= r;
     }
 
     private bool RectHit(RectAnnotation a, Point p, double r)
@@ -509,6 +579,8 @@ public class AnnotationCanvas : Control
         Annotations.Clear();
         _current = null;
         _isDrawing = false;
+        _editing = null;
+        _isDraggingEndpoint = false;
         InvalidateVisual();
     }
 
