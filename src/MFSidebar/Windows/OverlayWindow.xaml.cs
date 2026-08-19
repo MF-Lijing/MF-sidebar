@@ -21,6 +21,7 @@ public partial class OverlayWindow : Window
 
     private IntPtr _handle;
     private bool _inDrawMode;
+    private Point _textPos; // 文字工具点击位置（画布坐标）
 
     public OverlayWindow()
     {
@@ -30,6 +31,18 @@ public partial class OverlayWindow : Window
         {
             if (AnnoCanvas != null)
                 AnnoCanvas.StrokeSize = SizeSlider.Value;
+        };
+
+        // 文字工具点击屏幕 → 显示输入框
+        AnnoCanvas.TextPointRequested += pos =>
+        {
+            _textPos = pos;
+            TextInputBox.Text = "";
+            TextInputBox.Visibility = Visibility.Visible;
+            // Grid 内用 Margin 定位（Left=LeftMargin, Top=TopMargin）
+            TextInputBox.Margin = new Thickness(pos.X, pos.Y, 0, 0);
+            TextInputBox.Focus();
+            Log($"TextInput shown at {pos}");
         };
 
         // Ctrl+Z 撤销（窗口有键盘焦点时生效；按钮撤销兜底）
@@ -153,8 +166,115 @@ public partial class OverlayWindow : Window
     private void BtnEraser_Click(object sender, RoutedEventArgs e)
         => SetTool(AnnoTool.Eraser);
 
+    private void BtnText_Click(object sender, RoutedEventArgs e)
+        => SetTool(AnnoTool.Text);
+
+    // ---------- 文字输入 ----------
+
+    private void CommitText()
+    {
+        var txt = TextInputBox.Text;
+        TextInputBox.Visibility = Visibility.Collapsed;
+        TextInputBox.Clear();
+        if (!string.IsNullOrWhiteSpace(txt))
+        {
+            AnnoCanvas.Annotations.Add(new TextAnnotation
+            {
+                Pos = _textPos,
+                Text = txt,
+                Color = AnnoCanvas.StrokeColor,
+                FontSize = 48
+            });
+            AnnoCanvas.InvalidateVisual();
+            Log($"Text committed: \"{txt.Replace("\n", "\\n")}\" at {_textPos}");
+        }
+    }
+
+    private void TextInputBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Shift) == 0)
+        {
+            // 回车（非 Shift）提交；Shift+Enter 换行
+            CommitText();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape)
+        {
+            TextInputBox.Visibility = Visibility.Collapsed;
+            TextInputBox.Clear();
+            e.Handled = true;
+        }
+    }
+
+    private void TextInputBox_LostFocus(object sender, RoutedEventArgs e)
+    {
+        if (TextInputBox.Visibility == Visibility.Visible)
+            CommitText();
+    }
+
+    // ---------- 录屏 ----------
+
+    private static readonly string RecorderKey = @"Software\MF-Sidebar";
+    private static readonly string RecorderValueName = "RecorderPath";
+
+    private void BtnRecord_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var recorder = GetRecorderPath();
+            if (!string.IsNullOrEmpty(recorder) && System.IO.File.Exists(recorder))
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = recorder,
+                    UseShellExecute = true
+                });
+                Log($"Record: started external recorder {recorder}");
+            }
+            else
+            {
+                // 无配置 → 调起 Windows 内置 Game Bar
+                System.Diagnostics.Process.Start("explorer.exe", "ms-gamebar:");
+                Log("Record: launched Game Bar (explorer ms-gamebar:)");
+            }
+        }
+        catch (Exception ex)
+        {
+            Log($"Record failed: {ex.Message}");
+            MessageBox.Show(this, $"录屏启动失败：{ex.Message}", "MF-sidebar",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private static string? GetRecorderPath()
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RecorderKey);
+            return key?.GetValue(RecorderValueName) as string;
+        }
+        catch { return null; }
+    }
+
+    /// <summary>设置外部录屏程序路径（右键菜单调用），返回是否成功。</summary>
+    public bool SetRecorderPath(string path)
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RecorderKey);
+            key?.SetValue(RecorderValueName, path);
+            Log($"Recorder path set: {path}");
+            return true;
+        }
+        catch (Exception ex) { Log($"SetRecorderPath failed: {ex.Message}"); return false; }
+    }
+
     private void SetTool(AnnoTool tool)
     {
+        // 切换到其他工具时，若有未提交文本先提交
+        if (tool != AnnoTool.Text && TextInputBox.Visibility == Visibility.Visible)
+            CommitText();
+
         AnnoCanvas.Tool = tool;
         Log($"SetTool {tool}");
 
@@ -168,6 +288,7 @@ public partial class OverlayWindow : Window
         BtnRect.Background = tool == AnnoTool.Rect ? hi : Brushes.Transparent;
         BtnCircle.Background = tool == AnnoTool.Circle ? hi : Brushes.Transparent;
         BtnEraser.Background = tool == AnnoTool.Eraser ? hi : Brushes.Transparent;
+        BtnText.Background = tool == AnnoTool.Text ? hi : Brushes.Transparent;
     }
 
     private void Color_Click(object sender, RoutedEventArgs e)

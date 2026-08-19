@@ -9,6 +9,9 @@
             <Setter Property="Margin" Value="2"/>
             <Setter Property="Foreground" Value="#DD000000"/>
             <Setter Property="Cursor" Value="Hand"/>
+            <!-- 默认半透明背景：AllowsTransparency 窗口按像素 alpha 命中测试，透明区域鼠标穿透。
+                 给按钮整块 32x32 一个极淡背景（alpha≈7%，肉眼几乎不可见），保证整区域可点击。 -->
+            <Setter Property="Background" Value="#11FFFFFF"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">

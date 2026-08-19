@@ -46,6 +46,9 @@
                 <Button x:Name="BtnEraser" Style="{StaticResource ToolBtn}" Click="BtnEraser_Click" ToolTip="橡皮擦">
                     <TextBlock Text="&#x2702;" FontFamily="Segoe UI Symbol" FontSize="15"/>
                 </Button>
+                <Button x:Name="BtnText" Style="{StaticResource ToolBtn}" Click="BtnText_Click" ToolTip="文字输入">
+                    <TextBlock Text="T" FontFamily="Segoe UI" FontSize="16" FontWeight="Bold"/>
+                </Button>
 
                 <Border Height="1" Background="#55000000" Margin="4,4"/>
 
@@ -85,6 +88,9 @@
                 <Button x:Name="BtnExport" Style="{StaticResource ToolBtn}" Click="BtnExport_Click" ToolTip="导出当前屏幕+标注为PNG">
                     <TextBlock Text="&#x2913;" FontFamily="Segoe UI Symbol" FontSize="15"/>
                 </Button>
+                <Button x:Name="BtnRecord" Style="{StaticResource ToolBtn}" Click="BtnRecord_Click" ToolTip="录屏（Game Bar 或自设录屏程序）">
+                    <TextBlock Text="&#x25CF;" FontFamily="Segoe UI Symbol" FontSize="14" Foreground="#EF4444"/>
+                </Button>
                 <Button x:Name="BtnPenetrate" Style="{StaticResource ToolBtn}" Click="BtnPenetrate_Click" ToolTip="点击穿透（操作下层应用）">
                     <TextBlock Text="&#x21C4;" FontFamily="Segoe UI Symbol" FontSize="15"/>
                 </Button>
@@ -93,5 +99,17 @@
                 </Button>
             </StackPanel>
         </Border>
+
+        <!-- 文字输入框（文字工具点击后出现） -->
+        <TextBox x:Name="TextInputBox"
+                 Visibility="Collapsed"
+                 Background="#E8FFFFFF" Foreground="#FF000000"
+                 BorderBrush="#2E7CF6" BorderThickness="2"
+                 FontFamily="Microsoft YaHei" FontSize="48"
+                 AcceptsReturn="True" TextWrapping="Wrap"
+                 HorizontalAlignment="Left" VerticalAlignment="Top"
+                 MinWidth="120" MinHeight="60"
+                 KeyDown="TextInputBox_KeyDown"
+                 LostFocus="TextInputBox_LostFocus"/>
     </Grid>
 </Window>

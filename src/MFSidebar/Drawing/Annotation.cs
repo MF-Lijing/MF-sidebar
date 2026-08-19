@@ -15,7 +15,8 @@ public enum AnnoTool
     Line,
     Check,
     Cross,
-    Wave
+    Wave,
+    Text
 }
 
 /// <summary>所有标注的基类：颜色 + 粗细。</summary>
@@ -58,3 +59,11 @@ public class CrossAnnotation : ShapeAnnotation { }
 
 /// <summary>波浪线：Start→End 的正弦曲线。</summary>
 public class WaveAnnotation : ShapeAnnotation { }
+
+/// <summary>文字标注：在屏幕某位置显示一段文本（教学重点提示）。</summary>
+public class TextAnnotation : Annotation
+{
+    public Point Pos { get; set; }          // 文本左上角位置（覆盖层客户区坐标）
+    public string Text { get; set; } = "";  // 文本内容
+    public double FontSize { get; set; } = 48; // 字号（默认大号，突出重点）
+}

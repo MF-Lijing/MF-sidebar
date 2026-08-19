@@ -1,4 +1,5 @@
 ﻿using System.Windows;
+using Microsoft.Win32;
 using MFSidebar.Windows;
 
 namespace MFSidebar;
@@ -23,6 +24,7 @@ public partial class App : Application
         _ball = new BallWindow();
         _ball.ToggleRequested += ToggleOverlay;
         _ball.ExitRequested += () => Shutdown();
+        _ball.RecorderConfigRequested += ConfigureRecorder;
 
         _ball.Show();
     }
@@ -30,6 +32,21 @@ public partial class App : Application
     private static void Log(string msg)
     {
         try { System.IO.File.AppendAllText(@"C:\Users\Administrator\AppData\Local\Temp\opencode\mfs_log.txt", $"{DateTime.Now:HH:mm:ss.fff} {msg}\n"); } catch { }
+    }
+
+    /// <summary>配置外部录屏程序路径（右键菜单触发），持久化到注册表。</summary>
+    private void ConfigureRecorder()
+    {
+        if (_overlay == null) return;
+        var dlg = new OpenFileDialog
+        {
+            Title = "选择录屏程序（如 OBS）",
+            Filter = "程序 (*.exe)|*.exe|所有文件 (*.*)|*.*"
+        };
+        if (dlg.ShowDialog() == true)
+        {
+            _overlay.SetRecorderPath(dlg.FileName);
+        }
     }
 
     /// <summary>切换注释覆盖层的显示/隐藏。</summary>

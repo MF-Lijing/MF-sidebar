@@ -19,6 +19,9 @@ public partial class BallWindow : Window
     /// <summary>请求退出整个应用。</summary>
     public event Action? ExitRequested;
 
+    /// <summary>请求配置外部录屏程序路径（右键菜单项触发）。</summary>
+    public event Action? RecorderConfigRequested;
+
     private const int HOTKEY_ID = 1;
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string RunValueName = "MF-Sidebar";
@@ -155,4 +158,7 @@ public partial class BallWindow : Window
 
     private void ExitMenuItem_Click(object sender, RoutedEventArgs e)
         => ExitRequested?.Invoke();
+
+    private void RecorderConfigMenuItem_Click(object sender, RoutedEventArgs e)
+        => RecorderConfigRequested?.Invoke();
 }

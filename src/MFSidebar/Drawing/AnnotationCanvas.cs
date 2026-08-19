@@ -28,6 +28,9 @@ public class AnnotationCanvas : Control
     private bool _isDrawing;
     private Point _dragStart;
 
+    /// <summary>文字工具下用户点击屏幕某点（请求显示文本输入框），参数为画布坐标。</summary>
+    public event Action<Point>? TextPointRequested;
+
     private static readonly string DiagLog = @"C:\Users\Administrator\AppData\Local\Temp\opencode\mfs_log.txt";
 
     // 命中背景：WPF 元素命中测试要求该点渲染了内容，空内容控件会跳过命中。
@@ -73,6 +76,7 @@ public class AnnotationCanvas : Control
             case CheckAnnotation ck: DrawCheck(dc, ck); break;
             case CrossAnnotation cr: DrawCross(dc, cr); break;
             case WaveAnnotation w: DrawWave(dc, w); break;
+            case TextAnnotation t: DrawText(dc, t); break;
         }
     }
 
@@ -245,6 +249,21 @@ public class AnnotationCanvas : Control
         dc.DrawGeometry(null, pen, geo);
     }
 
+    /// <summary>文字标注：用 FormattedText 绘制（原生支持中文，字号可放大）。</summary>
+    private static void DrawText(DrawingContext dc, TextAnnotation t)
+    {
+        if (string.IsNullOrEmpty(t.Text)) return;
+        var ft = new FormattedText(
+            t.Text,
+            System.Globalization.CultureInfo.CurrentUICulture,
+            FlowDirection.LeftToRight,
+            new Typeface("Microsoft YaHei"),
+            t.FontSize,
+            new SolidColorBrush(t.Color),
+            1.0); // PixelsPerDip：主屏默认 96 DPI
+        dc.DrawText(ft, t.Pos);
+    }
+
     // ---------- 鼠标交互 ----------
 
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
@@ -252,6 +271,13 @@ public class AnnotationCanvas : Control
         base.OnMouseLeftButtonDown(e);
         var p = e.GetPosition(this);
         Log($"DOWN at ({p.X:F0},{p.Y:F0}) tool={Tool}");
+
+        // 文字工具：单击即触发文本输入请求（不进入拖拽绘制）。
+        if (Tool == AnnoTool.Text)
+        {
+            TextPointRequested?.Invoke(p);
+            return;
+        }
 
         _isDrawing = true;
         _dragStart = p;
@@ -397,6 +423,19 @@ public class AnnotationCanvas : Control
             {
                 // 波浪线命中：用主线段近似（Start→End）——波浪幅度小，可接受。
                 return DistanceToSegment(p, w.Start, w.End) <= r;
+            }
+            case TextAnnotation t:
+            {
+                // 文本命中：按文本包围盒矩形判断。
+                if (string.IsNullOrEmpty(t.Text)) return false;
+                var ft = new FormattedText(t.Text,
+                    System.Globalization.CultureInfo.CurrentUICulture,
+                    FlowDirection.LeftToRight,
+                    new Typeface("Microsoft YaHei"), t.FontSize,
+                    new SolidColorBrush(t.Color), 1.0);
+                var rect = new Rect(t.Pos, new Size(ft.Width, ft.Height));
+                rect.Inflate(r, r);
+                return rect.Contains(p);
             }
         }
         return false;
