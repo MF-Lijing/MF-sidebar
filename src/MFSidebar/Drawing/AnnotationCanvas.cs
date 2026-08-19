@@ -162,9 +162,9 @@ public class AnnotationCanvas : Control
     }
 
     /// <summary>
-    /// 对勾（标准对号 ✓）：Start 为折点（勾的尖角），End 只决定整体尺寸。
-    /// 两笔方向固定（标准 ✓ 姿态：短笔斜向左上，长笔斜向右上，夹角约 90°），
-    /// 不随拖动方向旋转，只随 Start→End 的距离等比缩放。
+    /// 对勾（标准对号 ✓）：Start 为短笔顶端（左上顶点），End 只决定整体尺寸。
+    /// 两笔方向固定（标准 ✓ 姿态：短笔从左上顶点斜向右下到最低点，长笔从最低点斜向右上，
+    /// 长短比例 2:1，最低点是两笔交汇的最低处），不随拖动方向旋转，只随尺寸等比缩放。
     /// </summary>
     private static void DrawCheck(DrawingContext dc, CheckAnnotation a)
     {
@@ -174,16 +174,18 @@ public class AnnotationCanvas : Control
             EndLineCap = PenLineCap.Round,
             LineJoin = PenLineJoin.Round
         };
-        // 以 Start 为锚（折点尖角），s = 拖拽距离作为整体尺寸
+        // Start = 短笔顶端（左上顶点），s = 拖拽距离作为整体尺寸（总跨度）
         double dx = a.End.X - a.Start.X;
         double dy = a.End.Y - a.Start.Y;
         double s = Math.Sqrt(dx * dx + dy * dy);
-        if (s < 4) s = 4; // 最小尺寸，避免退化
-        // 标准对号：短笔末端（左上方）+ 长笔末端（右上方），固定朝向
-        var shortEnd = new Point(a.Start.X - 0.42 * s, a.Start.Y - 0.42 * s);
-        var longEnd = new Point(a.Start.X + 0.78 * s, a.Start.Y - 0.10 * s);
-        dc.DrawLine(pen, shortEnd, a.Start);   // 短笔
-        dc.DrawLine(pen, a.Start, longEnd);    // 长笔
+        if (s < 6) s = 6; // 最小尺寸，避免退化
+        // 短笔 L1 = s/√5，长笔 L2 = 2·L1 = 2s/√5（长短比例 2:1）
+        // 短笔向右下 45°，长笔向右上 45°，最低点 = 两笔交汇处
+        double k = s / Math.Sqrt(5);           // L1 = k
+        var bottom = new Point(a.Start.X + k / Math.Sqrt(2), a.Start.Y + k / Math.Sqrt(2)); // 最低点
+        var longEnd = new Point(bottom.X + 2 * k / Math.Sqrt(2), bottom.Y - 2 * k / Math.Sqrt(2)); // 右上顶点
+        dc.DrawLine(pen, a.Start, bottom);     // 短笔：左上顶点 → 最低点
+        dc.DrawLine(pen, bottom, longEnd);     // 长笔：最低点 → 右上顶点
     }
 
     /// <summary>叉：以 Start/End 为对角点的两条交叉线（X 形）。</summary>
@@ -373,15 +375,16 @@ public class AnnotationCanvas : Control
                 return DistanceToSegment(p, l.Start, l.End) <= r;
             case CheckAnnotation ck:
             {
-                // 与 DrawCheck 一致：Start 为折点锚，两笔端点由 s 决定
+                // 与 DrawCheck 一致：Start 为短笔顶端（左上顶点），bottom 为最低点，longEnd 为右上顶点
                 double dx = ck.End.X - ck.Start.X;
                 double dy = ck.End.Y - ck.Start.Y;
                 double s = Math.Sqrt(dx * dx + dy * dy);
-                if (s < 4) s = 4;
-                var shortEnd = new Point(ck.Start.X - 0.42 * s, ck.Start.Y - 0.42 * s);
-                var longEnd = new Point(ck.Start.X + 0.78 * s, ck.Start.Y - 0.10 * s);
-                return DistanceToSegment(p, shortEnd, ck.Start) <= r
-                    || DistanceToSegment(p, ck.Start, longEnd) <= r;
+                if (s < 6) s = 6;
+                double k = s / Math.Sqrt(5);
+                var bottom = new Point(ck.Start.X + k / Math.Sqrt(2), ck.Start.Y + k / Math.Sqrt(2));
+                var longEnd = new Point(bottom.X + 2 * k / Math.Sqrt(2), bottom.Y - 2 * k / Math.Sqrt(2));
+                return DistanceToSegment(p, ck.Start, bottom) <= r
+                    || DistanceToSegment(p, bottom, longEnd) <= r;
             }
             case CrossAnnotation cr:
             {
