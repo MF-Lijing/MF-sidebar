@@ -1,0 +1,38 @@
+<Window x:Class="MFSidebar.Windows.BallWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="MF-sidebar" Width="48" Height="48"
+        WindowStyle="None" ResizeMode="NoResize" ShowInTaskbar="False"
+        Topmost="True" AllowsTransparency="True" Background="Transparent">
+    <Border x:Name="Ball"
+            Width="44" Height="44" CornerRadius="22"
+            Background="#2E7CF6" Cursor="Hand"
+            MouseLeftButtonDown="Ball_MouseLeftButtonDown"
+            MouseMove="Ball_MouseMove"
+            MouseLeftButtonUp="Ball_MouseLeftButtonUp">
+        <Border.Effect>
+            <DropShadowEffect BlurRadius="12" ShadowDepth="2" Opacity="0.4" Color="#2E7CF6"/>
+        </Border.Effect>
+        <Grid>
+            <TextBlock Text="&#x270E;"
+                       FontFamily="Segoe UI Symbol" FontSize="22" Foreground="White"
+                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        </Grid>
+        <Border.ContextMenu>
+            <ContextMenu>
+                <MenuItem Header="收起 / 展开" Click="ToggleMenuItem_Click"/>
+                <MenuItem x:Name="AutoStartMenuItem" Header="开机自启" IsCheckable="True"
+                          Checked="AutoStartMenuItem_Checked" Unchecked="AutoStartMenuItem_Unchecked"/>
+                <Separator/>
+                <MenuItem Header="操作提示：" IsEnabled="False" Foreground="#666666"/>
+                <MenuItem Header="&#x21C4; 点 ⇄ 开启穿透，再点 ⇄ 切回继续画" IsEnabled="False" Foreground="#666666"/>
+                <MenuItem Header="Ctrl+Z  删除最后一个标注" IsEnabled="False" Foreground="#666666"/>
+                <MenuItem Header="Alt+Z  任何应用里都能唤出，无需回桌面点球" IsEnabled="False" Foreground="#666666"/>
+                <Separator/>
+                <MenuItem Header="退出 MF-sidebar" Click="ExitMenuItem_Click"/>
+                <Separator/>
+                <MenuItem Header="&#xA9; 2026 MF-CubIC&#x2122; v0.0.1" IsEnabled="False" Foreground="#888888"/>
+            </ContextMenu>
+        </Border.ContextMenu>
+    </Border>
+</Window>

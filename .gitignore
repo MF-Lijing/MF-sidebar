@@ -1,0 +1,16 @@
+# Build outputs
+bin/
+obj/
+publish/
+*.user
+*.suo
+
+# Publish output (green exe is redistributed separately)
+MF-Sidebar.exe
+
+# VS
+.vs/
+*.userprefs
+
+# Logs
+*.log

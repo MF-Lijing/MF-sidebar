@@ -1,0 +1,259 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using MFSidebar.Drawing;
+using MFSidebar.Native;
+
+namespace MFSidebar.Windows;
+
+/// <summary>
+/// 全屏透明注释覆盖层。
+/// 两种模式：
+///  - 绘图模式：拦截鼠标，显示右侧工具栏，可绘制/擦除；
+///  - 穿透模式：WS_EX_TRANSPARENT，鼠标事件穿过到下层应用，工具栏隐藏。
+/// </summary>
+public partial class OverlayWindow : Window
+{
+    /// <summary>用户点击"收起"时触发。</summary>
+    public event Action? ExitRequested;
+
+    private IntPtr _handle;
+    private bool _inDrawMode;
+
+    public OverlayWindow()
+    {
+        InitializeComponent();
+
+        SizeSlider.ValueChanged += (_, _) =>
+        {
+            if (AnnoCanvas != null)
+                AnnoCanvas.StrokeSize = SizeSlider.Value;
+        };
+
+        // Ctrl+Z 撤销（窗口有键盘焦点时生效；按钮撤销兜底）
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Z && (Keyboard.Modifiers & ModifierKeys.Control) != 0)
+            {
+                AnnoCanvas.Undo();
+                e.Handled = true;
+            }
+        };
+
+        SetTool(AnnoTool.Pen);
+        AnnoCanvas.StrokeColor = Color.FromRgb(0xEF, 0x44, 0x44); // 默认红色
+    }
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        _handle = new WindowInteropHelper(this).Handle;
+
+        // 覆盖整个虚拟桌面（多显示器拼接区域）。
+        Left = SystemParameters.VirtualScreenLeft;
+        Top = SystemParameters.VirtualScreenTop;
+        Width = SystemParameters.VirtualScreenWidth;
+        Height = SystemParameters.VirtualScreenHeight;
+
+        // 初始安全态：穿透。
+        Win32.SetClickThrough(_handle, true);
+        Toolbar.Visibility = Visibility.Collapsed;
+        Log($"OnSourceInitialized L={Left} T={Top} W={Width} H={Height} handle={_handle:X}");
+    }
+
+    private void Window_MouseDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        Log($"WINDOW MouseDown at {e.GetPosition(this)}");
+    }
+
+    private void Window_MouseMove(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        Log($"WINDOW MouseMove at {e.GetPosition(this)}");
+    }
+
+    public IntPtr Handle => _handle;
+
+    private static readonly string DiagLog = @"C:\Users\Administrator\AppData\Local\Temp\opencode\mfs_log.txt";
+
+    private static void Log(string msg)
+    {
+        try { System.IO.File.AppendAllText(DiagLog, $"{DateTime.Now:HH:mm:ss.fff} {msg}\n"); } catch { }
+    }
+
+    /// <summary>进入绘图模式：拦截鼠标、显示工具栏。</summary>
+    public void EnterDrawMode()
+    {
+        if (_inDrawMode) return;
+        _inDrawMode = true;
+        Win32.SetClickThrough(_handle, false);
+        Toolbar.Visibility = Visibility.Visible;
+        AnnoCanvas.Annotations.Clear();
+        AnnoCanvas.InvalidateVisual();
+        Log($"EnterDrawMode handle={_handle:X} exstyle_after={Win32.GetWindowLong(_handle, Win32.GWL_EXSTYLE):X}");
+
+        // 诊断：工具栏实际渲染尺寸与屏幕位置（定位底部按钮真实坐标）
+        try
+        {
+            Toolbar.UpdateLayout();
+            var origin = Toolbar.PointToScreen(new Point(0, 0));
+            Log($"Toolbar RenderSize={Toolbar.ActualWidth:F0}x{Toolbar.ActualHeight:F0} " +
+                $"screen=({origin.X:F0},{origin.Y:F0})");
+            // 各操作按钮相对工具栏左上角的位置
+            foreach (var (name, btn) in new (string, Button)[]
+                     { ("Undo", BtnUndo), ("Clear", BtnClear), ("Export", BtnExport),
+                       ("Penetrate", BtnPenetrate), ("Exit", BtnExit) })
+            {
+                var rel = btn.TranslatePoint(new Point(0, 0), Toolbar);
+                var screen = btn.PointToScreen(new Point(0, 0));
+                Log($"  BTN {name} rel=({rel.X:F0},{rel.Y:F0}) screen=({screen.X:F0},{screen.Y:F0}) size={btn.ActualWidth:F0}x{btn.ActualHeight:F0}");
+            }
+        }
+        catch (Exception ex) { Log($"Toolbar diag failed: {ex.Message}"); }
+    }
+
+    /// <summary>进入穿透模式：鼠标穿过、隐藏工具栏。</summary>
+    public void EnterPenetrateMode()
+    {
+        _inDrawMode = false;
+        Toolbar.Visibility = Visibility.Collapsed;
+        Win32.SetClickThrough(_handle, true);
+        Log($"EnterPenetrateMode handle={_handle:X}");
+    }
+
+    public bool InDrawMode => _inDrawMode;
+
+    // ---------- 工具栏事件 ----------
+
+    private void BtnPen_Click(object sender, RoutedEventArgs e)
+        => SetTool(AnnoTool.Pen);
+
+    private void BtnArrow_Click(object sender, RoutedEventArgs e)
+        => SetTool(AnnoTool.Arrow);
+
+    private void BtnLine_Click(object sender, RoutedEventArgs e)
+        => SetTool(AnnoTool.Line);
+
+    private void BtnCheck_Click(object sender, RoutedEventArgs e)
+        => SetTool(AnnoTool.Check);
+
+    private void BtnCross_Click(object sender, RoutedEventArgs e)
+        => SetTool(AnnoTool.Cross);
+
+    private void BtnWave_Click(object sender, RoutedEventArgs e)
+        => SetTool(AnnoTool.Wave);
+
+    private void BtnRect_Click(object sender, RoutedEventArgs e)
+        => SetTool(AnnoTool.Rect);
+
+    private void BtnCircle_Click(object sender, RoutedEventArgs e)
+        => SetTool(AnnoTool.Circle);
+
+    private void BtnEraser_Click(object sender, RoutedEventArgs e)
+        => SetTool(AnnoTool.Eraser);
+
+    private void SetTool(AnnoTool tool)
+    {
+        AnnoCanvas.Tool = tool;
+        Log($"SetTool {tool}");
+
+        var hi = new SolidColorBrush(Color.FromArgb(0x33, 0x2E, 0x7C, 0xF6));
+        BtnPen.Background = tool == AnnoTool.Pen ? hi : Brushes.Transparent;
+        BtnArrow.Background = tool == AnnoTool.Arrow ? hi : Brushes.Transparent;
+        BtnLine.Background = tool == AnnoTool.Line ? hi : Brushes.Transparent;
+        BtnCheck.Background = tool == AnnoTool.Check ? hi : Brushes.Transparent;
+        BtnCross.Background = tool == AnnoTool.Cross ? hi : Brushes.Transparent;
+        BtnWave.Background = tool == AnnoTool.Wave ? hi : Brushes.Transparent;
+        BtnRect.Background = tool == AnnoTool.Rect ? hi : Brushes.Transparent;
+        BtnCircle.Background = tool == AnnoTool.Circle ? hi : Brushes.Transparent;
+        BtnEraser.Background = tool == AnnoTool.Eraser ? hi : Brushes.Transparent;
+    }
+
+    private void Color_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button b && b.Tag is string hex)
+            AnnoCanvas.StrokeColor = (Color)ColorConverter.ConvertFromString(hex);
+    }
+
+    private void BtnUndo_Click(object sender, RoutedEventArgs e)
+    {
+        Log("BTN Undo clicked");
+        AnnoCanvas.Undo();
+    }
+
+    private void BtnClear_Click(object sender, RoutedEventArgs e)
+    {
+        Log("BTN Clear clicked");
+        AnnoCanvas.Clear();
+    }
+
+    // ---------- 快照导出 ----------
+
+    private void BtnExport_Click(object sender, RoutedEventArgs e)
+        => ExportSnapshot();
+
+    /// <summary>
+    /// 导出当前屏幕快照 + 全部标注叠加 → PNG（SaveFileDialog 选择路径）。
+    /// 截屏区域为主屏（0,0 起，尺寸=覆盖层物理像素尺寸）。
+    /// 注意：跨多显示器布局（副屏负坐标）的精确叠加属后续迭代项。
+    /// </summary>
+    public void ExportSnapshot()
+    {
+        try
+        {
+            var dpi = VisualTreeHelper.GetDpi(this);
+            double scale = dpi.DpiScaleX; // 物理像素 / DIP
+            int pw = (int)Math.Round(ActualWidth * scale);
+            int ph = (int)Math.Round(ActualHeight * scale);
+
+            using var snapshot = new System.Drawing.Bitmap(pw, ph);
+            using (var g = System.Drawing.Graphics.FromImage(snapshot))
+            {
+                g.CopyFromScreen(0, 0, 0, 0,
+                    new System.Drawing.Size(pw, ph),
+                    System.Drawing.CopyPixelOperation.SourceCopy);
+                using var overlay = AnnoCanvas.RenderToBitmap(pw, ph, dpi.PixelsPerInchX);
+                g.DrawImage(overlay, 0, 0);
+            }
+
+            var forced = Environment.GetEnvironmentVariable("MF_EXPORT_PATH");
+            if (!string.IsNullOrEmpty(forced))
+            {
+                snapshot.Save(forced, System.Drawing.Imaging.ImageFormat.Png);
+                Log($"Exported snapshot (forced) -> {forced}");
+                return;
+            }
+
+            var dlg = new Microsoft.Win32.SaveFileDialog
+            {
+                Filter = "PNG 图片 (*.png)|*.png",
+                FileName = $"MF-annotation_{DateTime.Now:yyyyMMdd_HHmmss}.png",
+                Title = "导出屏幕标注快照"
+            };
+            if (dlg.ShowDialog(this) == true)
+            {
+                snapshot.Save(dlg.FileName, System.Drawing.Imaging.ImageFormat.Png);
+                Log($"Exported snapshot -> {dlg.FileName}");
+            }
+        }
+        catch (Exception ex)
+        {
+            Log($"Export failed: {ex.Message}");
+            MessageBox.Show(this, $"导出失败：{ex.Message}", "MF-sidebar",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private void BtnPenetrate_Click(object sender, RoutedEventArgs e)
+    {
+        Log("BTN Penetrate clicked");
+        EnterPenetrateMode();
+    }
+
+    private void BtnExit_Click(object sender, RoutedEventArgs e)
+    {
+        Log("BTN Exit clicked");
+        ExitRequested?.Invoke();
+    }
+}

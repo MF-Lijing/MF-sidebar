@@ -1,0 +1,158 @@
+using System.Diagnostics;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Interop;
+using Microsoft.Win32;
+using MFSidebar.Native;
+
+namespace MFSidebar.Windows;
+
+/// <summary>
+/// 蓝色悬浮球：置顶小圆钮，单击切换注释覆盖层，按住可拖动，右键菜单退出。
+/// 同时承担全局热键 Alt+Z 的宿主窗口。
+/// </summary>
+public partial class BallWindow : Window
+{
+    /// <summary>单击悬浮球时触发（由 App 决定显示/隐藏覆盖层）。</summary>
+    public event Action? ToggleRequested;
+
+    /// <summary>请求退出整个应用。</summary>
+    public event Action? ExitRequested;
+
+    private const int HOTKEY_ID = 1;
+    private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string RunValueName = "MF-Sidebar";
+
+    private Point _downPos;
+    private Point _downScreen;
+    private double _downLeft;
+    private double _downTop;
+    private bool _mouseDown;
+    private bool _isDragging;
+    private HwndSource? _source;
+    private IntPtr _handle;
+
+    public BallWindow()
+    {
+        InitializeComponent();
+
+        // 初始位置：工作区右下角（任务栏上方）。
+        Left = SystemParameters.WorkArea.Right - Width - 20;
+        Top = SystemParameters.WorkArea.Bottom - Height - 20;
+
+        // 加载时同步右键菜单"开机自启"勾选状态。
+        Loaded += (_, _) => AutoStartMenuItem.IsChecked = IsAutoStartEnabled();
+    }
+
+    /// <summary>注册全局热键 Alt+Z（WM_HOTKEY 消息走 WndProc）。</summary>
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        _handle = new WindowInteropHelper(this).Handle;
+        _source = HwndSource.FromHwnd(_handle);
+        _source?.AddHook(WndProc);
+        bool ok = Win32.RegisterHotKey(_handle, HOTKEY_ID, Win32.MOD_ALT, Win32.VK_Z);
+        Log($"Hotkey Alt+Z registered: {ok} (handle={_handle})");
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        if (_handle != IntPtr.Zero)
+            Win32.UnregisterHotKey(_handle, HOTKEY_ID);
+        _source?.RemoveHook(WndProc);
+        base.OnClosed(e);
+    }
+
+    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == Win32.WM_HOTKEY && wParam.ToInt32() == HOTKEY_ID)
+        {
+            Log("Hotkey Alt+Z pressed");
+            ToggleRequested?.Invoke();
+            handled = true;
+        }
+        return IntPtr.Zero;
+    }
+
+    private static bool IsAutoStartEnabled()
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(RunKey);
+        return key?.GetValue(RunValueName) != null;
+    }
+
+    private void AutoStartMenuItem_Checked(object sender, RoutedEventArgs e)
+    {
+        var exe = Process.GetCurrentProcess().MainModule?.FileName ?? "";
+        using var key = Registry.CurrentUser.CreateSubKey(RunKey);
+        key.SetValue(RunValueName, exe);
+        Log($"AutoStart enabled: {exe}");
+    }
+
+    private void AutoStartMenuItem_Unchecked(object sender, RoutedEventArgs e)
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(RunKey, true);
+        key?.DeleteValue(RunValueName, false);
+        Log("AutoStart disabled");
+    }
+
+    private static void Log(string msg)
+    {
+        try { System.IO.File.AppendAllText(@"C:\Users\Administrator\AppData\Local\Temp\opencode\mfs_log.txt", $"{DateTime.Now:HH:mm:ss.fff} {msg}\n"); } catch { }
+    }
+
+    private void Ball_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        _downPos = e.GetPosition(this);
+        _downScreen = PointToScreen(_downPos);
+        _downLeft = Left;
+        _downTop = Top;
+        _mouseDown = true;
+        _isDragging = false;
+        Ball.CaptureMouse();
+        Log($"Ball DOWN at {_downPos}");
+    }
+
+    private void Ball_MouseMove(object sender, MouseEventArgs e)
+    {
+        if (!_mouseDown) return;
+
+        var pos = e.GetPosition(this);
+        if (!_isDragging)
+        {
+            // 移动超过阈值才视为拖动，区分"点击"与"拖动"。
+            if (Math.Abs(pos.X - _downPos.X) < 4 && Math.Abs(pos.Y - _downPos.Y) < 4)
+                return;
+            _isDragging = true;
+        }
+
+        // 快照差值法：基于按下时的窗口位置 + 鼠标位移，避免 PointToScreen 换算的累积误差。
+        var cur = PointToScreen(pos);
+        Left = _downLeft + (cur.X - _downScreen.X);
+        Top = _downTop + (cur.Y - _downScreen.Y);
+        Log($"Ball DRAG to Left={Left} Top={Top}");
+    }
+
+    private void Ball_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        Ball.ReleaseMouseCapture();
+        if (!_mouseDown) return;
+        _mouseDown = false;
+
+        Log($"Ball UP, isDragging={_isDragging}");
+        if (!_isDragging)
+            ToggleRequested?.Invoke();
+        _isDragging = false;
+    }
+
+    /// <summary>覆盖层显示后调用，确保悬浮球仍位于最上层可点击。</summary>
+    public void BringToFront()
+    {
+        Win32.BringToTop(new System.Windows.Interop.WindowInteropHelper(this).Handle);
+    }
+
+    private void ToggleMenuItem_Click(object sender, RoutedEventArgs e)
+        => ToggleRequested?.Invoke();
+
+    private void ExitMenuItem_Click(object sender, RoutedEventArgs e)
+        => ExitRequested?.Invoke();
+}
