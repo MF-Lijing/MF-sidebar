@@ -937,7 +937,7 @@ public class SnpApiTests
     public void Abi_struct_sizes_match_dll_header()
     {
         Assert.Equal(16, Marshal.SizeOf<SnpRect>());
-        Assert.Equal(24, Marshal.SizeOf<SnpBitmap>());
+        Assert.Equal(32, Marshal.SizeOf<SnpBitmap>());
         Assert.Equal(32, Marshal.SizeOf<SnpOcrLine>());
         Assert.Equal(48, Marshal.SizeOf<SnpOcrOut>());
     }
@@ -2109,7 +2109,7 @@ git commit -m "feat: 接入 OCR 结果面板、原生初始化与主讲屏单屏
 
 - [ ] **Spec coverage:** 逐条对照 `docs/superpowers/specs/2026-12-07-mf-sidebar-sniplite-integration-design.md`：原生 DLL 合并（Task 2）、P/Invoke 与错误码（Task 3）、截图/OCR/钉图/取色（Task 4）、热键/显示器路由（Task 5）、讲师-only 覆盖层与多屏导出（Task 6/7）、单测/集成/手工测试（Task 3/4/7）均已落位。Phase 2/3/4 明确不在本计划。
 - [ ] **Placeholder scan:** 全文无 `TBD` / `TODO` / `implement later` / `fill in details`；每个代码步骤给出完整代码或精确替换块；每个命令给出预期输出。
-- [ ] **Type consistency:** `SnpRect/SnpBitmap/SnpOcrLine/SnpOcrOut` 在 C 头与 C# 顺序一致；C# 结构体大小用单测锁定为 16/24/32/48；`NativeBitmap.NativeRef` 用于 OCR 借用，`NativeBitmap.Relinquish()` 用于钉图所有权转移（避免重复释放）；`OcrCompleted` 签名在 `OverlayWindow` 与 `App.ShowOcrPanel` 一致。
+- [ ] **Type consistency:** `SnpRect/SnpBitmap/SnpOcrLine/SnpOcrOut` 在 C 头与 C# 顺序一致；C# 结构体大小用单测锁定为 16/32/32/48；`NativeBitmap.NativeRef` 用于 OCR 借用，`NativeBitmap.Relinquish()` 用于钉图所有权转移（避免重复释放）；`OcrCompleted` 签名在 `OverlayWindow` 与 `App.ShowOcrPanel` 一致。
 
 ---
 
