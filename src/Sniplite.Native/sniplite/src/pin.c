@@ -1,0 +1,601 @@
+/* Pin windows: drag to move, wheel to zoom, Ctrl+wheel for opacity,
+ * double-click or Esc to close, right-click for a menu. */
+#include "pin.h"
+#include "image.h"
+#include "image_edit.h"
+#include "lang.h"
+#include "ocr.h"
+#include "overlay.h"
+#include "config.h"
+#include "settings.h"
+#include <dwmapi.h>
+#include <math.h>
+#include <windowsx.h>
+
+#ifndef DWMWA_WINDOW_CORNER_PREFERENCE
+#define DWMWA_WINDOW_CORNER_PREFERENCE 33
+#endif
+
+#define TIMER_LABEL 1
+#define TIMER_REST 2 /* the wheel has stopped zooming */
+#define WM_APP_OUTLINE (WM_APP + 7)
+enum { CM_COPY = 1, CM_SAVE, CM_EDIT, CM_OCR, CM_RESET, CM_TOP_ALL, CM_TOP, CM_CLOSE, CM_CLOSE_ALL, CM_SETTINGS };
+
+typedef struct Pin {
+    HWND hwnd; /* NULL: the window is gone, a save still holds the picture */
+    Img img;
+    float zoom;
+    int alpha; /* percent, 10..100 */
+    bool top;  /* initialized from the global setting, then adjustable per pin */
+    bool drag;
+    POINT drag_pt, win_pt;
+    bool rough;    /* shrunk while the wheel turns: stretched the fast way until it rests */
+    bool saving;   /* the save dialog is using this pin's image */
+    int wheel[2];  /* unused high-resolution zoom and opacity deltas */
+    RECT label_rc; /* what the label covers; empty: none shows */
+    float label_s; /* the scale label_rc was measured at */
+    WCHAR label[32];
+    struct Pin *next;
+} Pin;
+
+static struct {
+    HINSTANCE inst;
+    HWND daemon;
+    Pin *list;
+    int count;
+    bool top_all; /* the setting: every pin above other windows */
+} P;
+
+/* Paint while cloaked. WM_PAINT can finish before DWM picks up the GDI
+ * surface, leaving a white frame if the cloak comes off immediately. */
+static void pin_reveal(Pin *first, Pin *end)
+{
+    BOOL on = TRUE, off = FALSE;
+    for (Pin *p = first; p != end; p = p->next) {
+        DwmSetWindowAttribute(p->hwnd, DWMWA_CLOAK, &on, sizeof on);
+        ShowWindow(p->hwnd, SW_SHOWNOACTIVATE);
+        RedrawWindow(p->hwnd, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+    }
+    GdiFlush();
+    DwmFlush(); /* one composition wait even when restoring several pins */
+    for (Pin *p = first; p != end; p = p->next)
+        DwmSetWindowAttribute(p->hwnd, DWMWA_CLOAK, &off, sizeof off);
+}
+
+static void pin_layer(Pin *p)
+{
+    SetWindowPos(p->hwnd, p->top ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+}
+
+void pin_top_all(bool on)
+{
+    if (P.top_all == on)
+        return;
+    P.top_all = on;
+    for (Pin *p = P.list; p; p = p->next) {
+        p->top = on;
+        pin_layer(p);
+    }
+}
+
+static Pin *pin_of(HWND h) { return (Pin *)GetWindowLongPtrW(h, GWLP_USERDATA); }
+
+static float pin_scale(Pin *p) { return (float)GetDpiForWindow(p->hwnd) / 96.f; }
+
+static HFONT label_font(float s)
+{
+    return CreateFontW(-(int)lroundf(12.f * s), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                       CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, T(FONT));
+}
+
+/* Stretched the fast way, which gives other pixels straight onto the window than into a bitmap. */
+static bool enlarged(Pin *p, const RECT *rc)
+{
+    return rc->right >= p->img.w && (rc->right != p->img.w || rc->bottom != p->img.h);
+}
+
+static void flash_label(Pin *p, const WCHAR *text)
+{
+    lstrcpynW(p->label, text, COUNTOF(p->label));
+    float s = pin_scale(p);
+    int pad = (int)lroundf(6.f * s);
+    HDC dc = GetDC(p->hwnd);
+    if (!dc)
+        return;
+    HFONT f = label_font(s);
+    HGDIOBJ of = f ? SelectObject(dc, f) : NULL;
+    SIZE sz = {0, 0};
+    GetTextExtentPoint32W(dc, p->label, lstrlenW(p->label), &sz);
+    if (of)
+        SelectObject(dc, of);
+    if (f)
+        DeleteObject(f);
+    ReleaseDC(p->hwnd, dc);
+    RECT was = p->label_rc;
+    p->label_rc = (RECT){0, 0, sz.cx + pad * 2, sz.cy + pad};
+    p->label_s = s;
+    SetTimer(p->hwnd, TIMER_LABEL, 900, NULL);
+    RECT changed = rect_union(was, p->label_rc);
+    InvalidateRect(p->hwnd, &changed, FALSE);
+}
+
+static void set_zoom(Pin *p, float z, POINT anchor)
+{
+    float maxz = fminf(16.f, 16000.f / (float)MAXI(p->img.w, p->img.h));
+    z = fmaxf(0.05f, fminf(z, maxz));
+    RECT wr;
+    GetWindowRect(p->hwnd, &wr);
+    float fx = (float)(anchor.x - wr.left) / (float)MAXI(1, wr.right - wr.left);
+    float fy = (float)(anchor.y - wr.top) / (float)MAXI(1, wr.bottom - wr.top);
+    int nw = MAXI(8, (int)lroundf((float)p->img.w * z)), nh = MAXI(8, (int)lroundf((float)p->img.h * z));
+    int nx = anchor.x - (int)lroundf(fx * (float)nw), ny = anchor.y - (int)lroundf(fy * (float)nh);
+    p->zoom = z;
+    SetWindowPos(p->hwnd, NULL, nx, ny, nw, nh, SWP_NOZORDER | SWP_NOACTIVATE);
+    if (nw != wr.right - wr.left || nh != wr.bottom - wr.top) {
+        p->rough = nw < p->img.w && SetTimer(p->hwnd, TIMER_REST, 120, NULL);
+        InvalidateRect(p->hwnd, NULL, FALSE);
+    }
+    WCHAR t[16];
+    wsprintfW(t, L"%d%%", (int)lroundf(z * 100.f));
+    flash_label(p, t);
+}
+
+static void set_alpha(Pin *p, int pct)
+{
+    p->alpha = CLAMPI(pct, 10, 100);
+    LONG ex = GetWindowLongW(p->hwnd, GWL_EXSTYLE);
+    if (p->alpha < 100) {
+        if (!(ex & WS_EX_LAYERED))
+            SetWindowLongW(p->hwnd, GWL_EXSTYLE, ex | WS_EX_LAYERED);
+        SetLayeredWindowAttributes(p->hwnd, 0, (BYTE)(p->alpha * 255 / 100), LWA_ALPHA);
+    } else if (ex & WS_EX_LAYERED) {
+        /* fully opaque again: drop the layered style, it costs composition work */
+        SetWindowLongW(p->hwnd, GWL_EXSTYLE, ex & ~WS_EX_LAYERED);
+        RedrawWindow(p->hwnd, NULL, NULL, RDW_INVALIDATE | RDW_FRAME);
+    }
+    WCHAR t[24];
+    wsprintfW(t, T(PIN_OPACITY), p->alpha);
+    flash_label(p, t);
+}
+
+static void pin_copy(Pin *p)
+{
+    bool copied = clip_put_image(P.daemon, p->img.px, p->img.w, p->img.w, p->img.h);
+    flash_label(p, copied ? T(PIN_COPIED) : T(PIN_COPY_FAILED));
+}
+
+static void pin_free(Pin *p)
+{
+    img_destroy(&p->img);
+    mem_free(p);
+}
+
+static void pin_save(Pin *p)
+{
+    /* The dialog runs a nested message loop in which this pin may be closed: while a save
+     * is under way, WM_NCDESTROY leaves the picture and the Pin to it. */
+    if (p->saving)
+        return;
+    WCHAR path[MAX_PATH * 2];
+    RECT r;
+    GetWindowRect(p->hwnd, &r);
+    p->saving = true;
+    bool named = save_dialog(path, COUNTOF(path), (r.left + r.right) / 2, (r.top + r.bottom) / 2); /* by what lies beneath */
+    bool ok = named && image_save(path, p->img.px, p->img.w, p->img.w, p->img.h);
+    p->saving = false;
+    if (!p->hwnd)
+        pin_free(p);
+    else if (named)
+        flash_label(p, ok ? T(PIN_SAVED) : T(PIN_SAVE_FAILED));
+}
+
+static void pin_edit(Pin *p)
+{
+    if (!p->saving && !p->drag && !ov_active() &&
+        !image_edit_begin(p->img.px, p->img.w, p->img.h, p->hwnd, MonitorFromWindow(p->hwnd, MONITOR_DEFAULTTONEAREST)))
+        MessageBeep(MB_ICONWARNING);
+}
+
+bool pin_replace_image(HWND window, Img *img)
+{
+    for (Pin *p = P.list; p; p = p->next) {
+        if (p->hwnd != window || p->saving || p->img.w != img->w || p->img.h != img->h)
+            continue;
+        img_destroy(&p->img);
+        p->img = *img;
+        InvalidateRect(window, NULL, FALSE);
+        return true;
+    }
+    return false;
+}
+
+static void pin_menu(Pin *p, POINT at)
+{
+    HMENU m = CreatePopupMenu();
+    if (!m)
+        return;
+    AppendMenuW(m, MF_STRING, CM_COPY, T(PM_COPY));
+    AppendMenuW(m, MF_STRING | (p->saving ? MF_GRAYED : 0), CM_SAVE, T(PM_SAVE));
+    AppendMenuW(m, MF_STRING | (ov_active() || p->saving ? MF_GRAYED : 0), CM_EDIT, T(PM_EDIT));
+    if (ocr_there)
+        AppendMenuW(m, MF_STRING, CM_OCR, T(PM_OCR));
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m, MF_STRING | (p->zoom == 1.f ? MF_GRAYED : 0), CM_RESET, T(PM_RESET));
+    AppendMenuW(m, MF_STRING | (P.top_all ? MF_CHECKED : 0), CM_TOP_ALL, T(PM_TOP_ALL));
+    AppendMenuW(m, MF_STRING | (p->top ? MF_CHECKED : 0), CM_TOP, T(PM_TOP));
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m, MF_STRING, CM_CLOSE, T(PM_CLOSE));
+    AppendMenuW(m, MF_STRING, CM_CLOSE_ALL, T(M_CLOSE_PINS));
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m, MF_STRING, CM_SETTINGS, T(M_SETTINGS)); /* a way in that does not need the tray icon */
+    HWND h = p->hwnd;
+    SetForegroundWindow(h);
+    int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, at.x, at.y, 0, h, NULL);
+    DestroyMenu(m);
+    PostMessageW(h, WM_NULL, 0, 0);
+    if (pin_of(h) != p)
+        return;
+    switch (cmd) {
+    case CM_COPY: pin_copy(p); break;
+    case CM_SAVE: pin_save(p); break;
+    case CM_EDIT: pin_edit(p); break;
+    case CM_OCR: { /* the text of the picture as it was pinned, to the clipboard */
+        RECT wr;
+        GetWindowRect(h, &wr);
+        ocr_picture(p->img.px, p->img.w, p->img.h, wr, NULL);
+        break;
+    }
+    case CM_RESET: {
+        RECT wr;
+        GetWindowRect(h, &wr);
+        POINT tl = {wr.left, wr.top};
+        set_zoom(p, 1.f, tl);
+        break;
+    }
+    case CM_TOP_ALL: /* change the default for this and future pins */
+        if (!pin_default_top_set(!P.top_all))
+            flash_label(p, T(PIN_SAVE_FAILED));
+        break;
+    case CM_TOP:
+        p->top = !p->top;
+        pin_layer(p);
+        break;
+    case CM_CLOSE: DestroyWindow(h); break;
+    case CM_CLOSE_ALL: pin_close_all(); break;
+    case CM_SETTINGS: settings_open(NULL); break;
+    }
+}
+
+static void paint_picture(Pin *p, HDC dc, const RECT *rc)
+{
+    if (rc->right == p->img.w && rc->bottom == p->img.h) {
+        BitBlt(dc, 0, 0, rc->right, rc->bottom, p->img.dc, 0, 0, SRCCOPY);
+    } else {
+        SetStretchBltMode(dc, enlarged(p, rc) || p->rough ? COLORONCOLOR : HALFTONE);
+        SetBrushOrgEx(dc, 0, 0, NULL);
+        StretchBlt(dc, 0, 0, rc->right, rc->bottom, p->img.dc, 0, 0, p->img.w, p->img.h, SRCCOPY);
+    }
+}
+
+/* An outline, so a pin stands out from what is behind it: the accent color on the pin in use. Its last row
+ * is where the frame reaches into the window (for the shadow). DWM shows the frame through pixels without
+ * alpha, which is how GDI paints, so that row is drawn from a pixel that has it. */
+static void paint_outline(Pin *p, HDC dc, const RECT *rc)
+{
+    uint32_t c = GetForegroundWindow() == p->hwnd ? 0xFF1A8CFF : 0xFF808080;
+    HBRUSH edge = CreateSolidBrush(RGB(c >> 16 & 0xFF, c >> 8 & 0xFF, c & 0xFF));
+    FrameRect(dc, rc, edge);
+    DeleteObject(edge);
+    BITMAPINFO bi = {{sizeof(BITMAPINFOHEADER), 1, 1, 1, 32, BI_RGB}};
+    SetStretchBltMode(dc, COLORONCOLOR); /* HALFTONE drops the alpha */
+    StretchDIBits(dc, 0, rc->bottom - 1, rc->right, 1, 0, 0, 1, 1, &c, &bi, DIB_RGB_COLORS, SRCCOPY);
+}
+
+/* Only the small opaque badge needs a buffer. An enlarged pin can be much
+ * bigger than its source image, so don't allocate a full-size bitmap for it. */
+static void paint_label(Pin *p, HDC dc, RECT part)
+{
+    HDC mem = CreateCompatibleDC(dc);
+    HBITMAP bmp = mem ? CreateCompatibleBitmap(dc, part.right, part.bottom) : NULL;
+    HGDIOBJ old = bmp ? SelectObject(mem, bmp) : NULL;
+    HDC target = old ? mem : dc;
+    HFONT font = label_font(p->label_s);
+    HGDIOBJ old_font = font ? SelectObject(target, font) : NULL;
+    SetDCBrushColor(target, RGB(32, 32, 32));
+    FillRect(target, &part, (HBRUSH)GetStockObject(DC_BRUSH));
+    SetBkMode(target, TRANSPARENT);
+    SetTextColor(target, RGB(255, 255, 255));
+    DrawTextW(target, p->label, -1, &part, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+    if (old_font)
+        SelectObject(target, old_font);
+    if (font)
+        DeleteObject(font);
+    if (old) {
+        BitBlt(dc, 0, 0, part.right, part.bottom, mem, 0, 0, SRCCOPY);
+        SelectObject(mem, old);
+    }
+    if (mem)
+        DeleteDC(mem);
+    if (bmp)
+        DeleteObject(bmp);
+}
+
+static void paint(Pin *p)
+{
+    PAINTSTRUCT ps;
+    HDC dc = BeginPaint(p->hwnd, &ps);
+    RECT rc, label;
+    GetClientRect(p->hwnd, &rc);
+    bool shown = IntersectRect(&label, &p->label_rc, &rc) != FALSE;
+    if (!shown || ps.rcPaint.right > label.right || ps.rcPaint.bottom > label.bottom) {
+        paint_picture(p, dc, &rc);
+        paint_outline(p, dc, &rc);
+    }
+    RECT overlap;
+    if (shown && IntersectRect(&overlap, &ps.rcPaint, &label))
+        paint_label(p, dc, label);
+    EndPaint(p->hwnd, &ps);
+}
+
+static LRESULT CALLBACK pin_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (m == WM_NCCREATE) {
+        Pin *np = ((CREATESTRUCTW *)lp)->lpCreateParams;
+        np->hwnd = h;
+        SetWindowLongPtrW(h, GWLP_USERDATA, (LONG_PTR)np);
+    }
+    Pin *p = pin_of(h);
+    if (!p)
+        return DefWindowProcW(h, m, wp, lp);
+    switch (m) {
+    case WM_NCCALCSIZE:
+        if (wp)
+            return 0; /* no non-client area: the image is the whole window */
+        break;
+    case WM_NCHITTEST:
+        return HTCLIENT;
+    case WM_NCACTIVATE:
+        return DefWindowProcW(h, m, wp, -1); /* do not repaint a frame we do not have */
+    case WM_GETMINMAXINFO: {
+        MINMAXINFO *mm = (MINMAXINFO *)lp;
+        mm->ptMinTrackSize.x = mm->ptMinTrackSize.y = 1;
+        mm->ptMaxTrackSize.x = mm->ptMaxTrackSize.y = 32000;
+        return 0;
+    }
+    case WM_SYSCOMMAND: {
+        UINT c = (UINT)(wp & 0xFFF0);
+        if (c == SC_MAXIMIZE || c == SC_MINIMIZE || c == SC_SIZE || c == SC_RESTORE)
+            return 0;
+        break;
+    }
+    case WM_DPICHANGED:
+        return 0; /* keep physical pixel size across monitors */
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_ACTIVATE: /* the outline changes color; posted, as GetForegroundWindow is right only after the activation */
+        PostMessageW(h, WM_APP_OUTLINE, 0, 0);
+        break;
+    case WM_APP_OUTLINE: { /* straight onto the window: nothing else is painted for it */
+        RECT rc;
+        GetClientRect(h, &rc);
+        HDC dc = GetDC(h);
+        ExcludeClipRect(dc, 0, 0, p->label_rc.right, p->label_rc.bottom);
+        paint_outline(p, dc, &rc);
+        ReleaseDC(h, dc);
+        return 0;
+    }
+    case WM_PAINT:
+        paint(p);
+        return 0;
+    case WM_LBUTTONDOWN:
+        SetCapture(h);
+        p->drag = true;
+        GetCursorPos(&p->drag_pt);
+        {
+            RECT wr;
+            GetWindowRect(h, &wr);
+            p->win_pt.x = wr.left;
+            p->win_pt.y = wr.top;
+        }
+        return 0;
+    case WM_MOUSEMOVE:
+        if (p->drag) {
+            POINT c;
+            GetCursorPos(&c);
+            SetWindowPos(h, NULL, p->win_pt.x + c.x - p->drag_pt.x, p->win_pt.y + c.y - p->drag_pt.y, 0, 0,
+                         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        return 0;
+    case WM_LBUTTONUP:
+        if (p->drag) {
+            p->drag = false;
+            ReleaseCapture();
+        }
+        return 0;
+    case WM_CAPTURECHANGED:
+        p->drag = false;
+        return 0;
+    case WM_LBUTTONDBLCLK:
+        DestroyWindow(h);
+        return 0;
+    case WM_MOUSEWHEEL: {
+        bool opacity = (GET_KEYSTATE_WPARAM(wp) & MK_CONTROL) != 0;
+        int delta = p->wheel[opacity] + GET_WHEEL_DELTA_WPARAM(wp);
+        int steps = delta / WHEEL_DELTA;
+        p->wheel[opacity] = delta % WHEEL_DELTA;
+        if (!steps)
+            return 0;
+        if (opacity) {
+            set_alpha(p, p->alpha + steps * 10);
+        } else {
+            POINT c = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+            float z = p->zoom, factor = steps > 0 ? 1.1f : 1.f / 1.1f;
+            for (int n = CLAMPI(steps, -40, 40); n; n += steps > 0 ? -1 : 1)
+                z *= factor;
+            if ((p->zoom < 1.f && z > 1.f) || (p->zoom > 1.f && z < 1.f) || fabsf(z - 1.f) < 0.02f)
+                z = 1.f; /* always stop at 100% on the way through */
+            set_zoom(p, z, c);
+        }
+        return 0;
+    }
+    case WM_SYSKEYDOWN:
+    case WM_KEYDOWN: {
+        bool ctrl = GetKeyState(VK_CONTROL) < 0;
+        UINT mods = (ctrl ? MOD_CONTROL : 0) | (GetKeyState(VK_SHIFT) < 0 ? MOD_SHIFT : 0);
+        unsigned action = editor_binding((UINT)wp, mods);
+        if (wp == VK_ESCAPE)
+            DestroyWindow(h);
+        else if (wp == VK_SPACE && !ctrl && !(lp & (1u << 30)))
+            pin_edit(p);
+        else if (action == BK_COPY + 1)
+            pin_copy(p);
+        else if (action == BK_SAVE + 1)
+            pin_save(p);
+        else if (m == WM_SYSKEYDOWN)
+            return DefWindowProcW(h, m, wp, lp);
+        return 0;
+    }
+    case WM_CONTEXTMENU: {
+        POINT at = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        if (at.x == -1 && at.y == -1) {
+            RECT wr;
+            GetWindowRect(h, &wr);
+            at.x = wr.left;
+            at.y = wr.top;
+        }
+        pin_menu(p, at);
+        return 0;
+    }
+    case WM_TIMER:
+        if (wp == TIMER_LABEL) {
+            KillTimer(h, TIMER_LABEL);
+            InvalidateRect(p->hwnd, &p->label_rc, FALSE);
+            p->label_rc = (RECT){0};
+        } else if (wp == TIMER_REST) {
+            KillTimer(h, TIMER_REST);
+            if (p->rough) {
+                p->rough = false;
+                InvalidateRect(h, NULL, FALSE);
+            }
+        }
+        return 0;
+    case WM_NCDESTROY: {
+        SetWindowLongPtrW(h, GWLP_USERDATA, 0);
+        Pin **pp = &P.list;
+        while (*pp && *pp != p)
+            pp = &(*pp)->next;
+        if (*pp) { /* not listed yet = creation failed; pin_add frees it */
+            *pp = p->next;
+            P.count--;
+            p->hwnd = NULL;
+            if (!p->saving)
+                pin_free(p);
+            PostMessageW(P.daemon, WM_APP_CAPTURE_END, 1, 0); /* a once process may quit with its last pin */
+        }
+        return 0;
+    }
+    }
+    return DefWindowProcW(h, m, wp, lp);
+}
+
+bool pin_init(HINSTANCE inst, HWND daemon)
+{
+    P.inst = inst;
+    P.daemon = daemon;
+    P.top_all = true; /* until the settings say otherwise */
+    WNDCLASSW wc = {0};
+    wc.style = CS_DBLCLKS;
+    wc.lpfnWndProc = pin_proc;
+    wc.hInstance = inst;
+    wc.hCursor = LoadCursorW(NULL, IDC_SIZEALL);
+    wc.lpszClassName = L"sniplite.pin";
+    return RegisterClassW(&wc) != 0;
+}
+
+bool pin_try_add(Img *img, int x, int y, bool at_cursor)
+{
+    Pin *p = mem_alloc(sizeof *p);
+    if (!p)
+        return false;
+    p->img = *img;
+    p->zoom = 1.f;
+    p->alpha = 100;
+    p->top = P.top_all;
+    int w = p->img.w, h = p->img.h;
+    if (at_cursor) {
+        POINT c = {0, 0};
+        GetCursorPos(&c);
+        MONITORINFO mi = {sizeof mi};
+        GetMonitorInfoW(MonitorFromPoint(c, MONITOR_DEFAULTTONEAREST), &mi);
+        RECT wa = mi.rcWork;
+        float fit = fminf(0.9f * (float)(wa.right - wa.left) / (float)w, 0.9f * (float)(wa.bottom - wa.top) / (float)h);
+        if (fit < 1.f) {
+            p->zoom = fit;
+            w = MAXI(8, (int)lroundf((float)w * fit));
+            h = MAXI(8, (int)lroundf((float)h * fit));
+        }
+        x = CLAMPI((int)c.x - w / 2, (int)wa.left, (int)wa.right - w);
+        y = CLAMPI((int)c.y - h / 2, (int)wa.top, (int)wa.bottom - h);
+    }
+    /* WS_CAPTION (non-client area removed in WM_NCCALCSIZE) gives the native DWM shadow. */
+    HWND hw = CreateWindowExW((P.top_all ? WS_EX_TOPMOST : 0) | WS_EX_TOOLWINDOW, L"sniplite.pin", L"sniplite", WS_POPUP | WS_CAPTION, x, y, w,
+                              h, NULL, NULL, P.inst, p);
+    if (!hw) {
+        mem_free(p);
+        return false;
+    }
+    memset(img, 0, sizeof *img);
+    p->next = P.list;
+    P.list = p;
+    P.count++;
+    MARGINS mg = {0, 0, 0, 1};
+    DwmExtendFrameIntoClientArea(hw, &mg);
+    DWORD corner = 1; /* DWMWCP_DONOTROUND */
+    DwmSetWindowAttribute(hw, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof corner);
+    BOOL still = TRUE; /* it is there at once: no opening or closing animation */
+    DwmSetWindowAttribute(hw, DWMWA_TRANSITIONS_FORCEDISABLED, &still, sizeof still);
+    SetWindowPos(hw, P.top_all ? HWND_TOPMOST : HWND_TOP, x, y, w, h, SWP_FRAMECHANGED | SWP_NOACTIVATE);
+    pin_reveal(p, p->next);
+    SetForegroundWindow(hw);
+    return true;
+}
+
+bool pin_add(Img *img, int x, int y, bool at_cursor)
+{
+    if (pin_try_add(img, x, y, at_cursor))
+        return true;
+    img_destroy(img);
+    return false;
+}
+
+void pin_also_save(int x, int y) /* pin_add puts the newest first */
+{
+    const Img *im = &P.list->img;
+    also_save(im->px, im->w, im->h, x + im->w / 2, y + im->h / 2);
+}
+
+bool pin_any_visible(void)
+{
+    for (Pin *p = P.list; p; p = p->next)
+        if (IsWindowVisible(p->hwnd))
+            return true;
+    return false;
+}
+
+void pin_toggle_all(void)
+{
+    if (pin_any_visible()) {
+        for (Pin *p = P.list; p; p = p->next)
+            ShowWindow(p->hwnd, SW_HIDE);
+    } else if (P.list) {
+        pin_reveal(P.list, NULL);
+    }
+}
+
+void pin_close_all(void)
+{
+    while (P.list)
+        DestroyWindow(P.list->hwnd);
+}
+
+int pin_count(void) { return P.count; }
