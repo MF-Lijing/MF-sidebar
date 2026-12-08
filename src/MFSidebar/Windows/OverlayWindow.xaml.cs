@@ -3,6 +3,10 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using MFSidebar.Core.Capture;
+using MFSidebar.Core.Display;
+using MFSidebar.Core.Native;
+using MFSidebar.Core.Settings;
 using MFSidebar.Drawing;
 using MFSidebar.Native;
 
@@ -22,6 +26,15 @@ public partial class OverlayWindow : Window
     private IntPtr _handle;
     private bool _inDrawMode;
     private Point _textPos; // 文字工具点击位置（画布坐标）
+
+    public CaptureService? Capture { get; set; }
+    public OcrService? Ocr { get; set; }
+    public ColorPickerService? ColorPicker { get; set; }
+
+    public event Action<OcrResult, NativeBitmap?, int, int>? OcrCompleted;
+
+    private NativeBitmap? _lastBitmap;
+    private double _physicalToDip = 1.0; // 物理像素 → DIP
 
     public OverlayWindow()
     {
@@ -55,6 +68,9 @@ public partial class OverlayWindow : Window
             }
         };
 
+        AnnoCanvas.RegionRequested += rect => RunOcr(rect);
+        AnnoCanvas.ColorPointRequested += pos => RunPickColor(pos);
+
         SetTool(AnnoTool.Pen);
         AnnoCanvas.StrokeColor = Color.FromRgb(0xEF, 0x44, 0x44); // 默认红色
     }
@@ -64,16 +80,17 @@ public partial class OverlayWindow : Window
         base.OnSourceInitialized(e);
         _handle = new WindowInteropHelper(this).Handle;
 
-        // 覆盖整个虚拟桌面（多显示器拼接区域）。
-        Left = SystemParameters.VirtualScreenLeft;
-        Top = SystemParameters.VirtualScreenTop;
-        Width = SystemParameters.VirtualScreenWidth;
-        Height = SystemParameters.VirtualScreenHeight;
+        int index = SettingsStore.GetInt("PresenterMonitorIndex") ?? MonitorRouter.PrimaryIndex();
+        var bounds = MonitorRouter.GetBoundsPhysical(index);
+        _physicalToDip = DpiHelper.Scale(DpiHelper.GetDpi(_handle));
+        Left = bounds.Left * _physicalToDip;
+        Top = bounds.Top * _physicalToDip;
+        Width = bounds.Width * _physicalToDip;
+        Height = bounds.Height * _physicalToDip;
 
-        // 初始安全态：穿透。
         Win32.SetClickThrough(_handle, true);
         Toolbar.Visibility = Visibility.Collapsed;
-        Log($"OnSourceInitialized L={Left} T={Top} W={Width} H={Height} handle={_handle:X}");
+        Log($"OnSourceInitialized presenter={index} L={Left:F0} T={Top:F0} W={Width:F0} H={Height:F0} handle={_handle:X}");
     }
 
     private void Window_MouseDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
@@ -130,6 +147,7 @@ public partial class OverlayWindow : Window
     public void EnterPenetrateMode()
     {
         _inDrawMode = false;
+        SetTool(AnnoTool.Pen);
         Toolbar.Visibility = Visibility.Collapsed;
         Win32.SetClickThrough(_handle, true);
         Log($"EnterPenetrateMode handle={_handle:X}");
@@ -168,6 +186,58 @@ public partial class OverlayWindow : Window
 
     private void BtnText_Click(object sender, RoutedEventArgs e)
         => SetTool(AnnoTool.Text);
+
+    private void BtnOcr_Click(object sender, RoutedEventArgs e) => SetTool(AnnoTool.OcrRegion);
+
+    private void BtnPick_Click(object sender, RoutedEventArgs e) => SetTool(AnnoTool.PickColor);
+
+    private void RunOcr(Rect dipRect)
+    {
+        SetTool(AnnoTool.Pen);
+        if (Capture == null || Ocr == null) return;
+
+        try
+        {
+            var screen = new SnpRect(
+                (int)Math.Round(dipRect.Left * _physicalToDip),
+                (int)Math.Round(dipRect.Top * _physicalToDip),
+                (int)Math.Round(dipRect.Right * _physicalToDip),
+                (int)Math.Round(dipRect.Bottom * _physicalToDip));
+
+            _lastBitmap?.Dispose();
+            _lastBitmap = Capture.Capture(screen);
+            var result = Ocr.Recognize(_lastBitmap);
+            Log($"OCR done: {result.Lines.Count} lines, {result.Text.Length} chars");
+            OcrCompleted?.Invoke(result, _lastBitmap,
+                (int)Math.Round(dipRect.Right * _physicalToDip),
+                (int)Math.Round(dipRect.Top * _physicalToDip));
+        }
+        catch (Exception ex)
+        {
+            Log($"OCR failed: {ex.Message}");
+            MessageBox.Show(this, ex.Message, "MF-sidebar OCR", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private void RunPickColor(Point dipPoint)
+    {
+        SetTool(AnnoTool.Pen);
+        if (ColorPicker == null) return;
+        try
+        {
+            int x = (int)Math.Round(dipPoint.X * _physicalToDip);
+            int y = (int)Math.Round(dipPoint.Y * _physicalToDip);
+            int color = ColorPicker.Pick(x, y);
+            int r = color & 0xFF, g = (color >> 8) & 0xFF, b = (color >> 16) & 0xFF;
+            AnnoCanvas.StrokeColor = Color.FromRgb((byte)r, (byte)g, (byte)b);
+            MessageBox.Show(this, $"#{r:X2}{g:X2}{b:X2}\n已设为当前画笔颜色", "MF-sidebar 取色");
+        }
+        catch (Exception ex)
+        {
+            Log($"Pick color failed: {ex.Message}");
+            MessageBox.Show(this, ex.Message, "MF-sidebar 取色", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
 
     // ---------- 文字输入 ----------
 
@@ -289,6 +359,8 @@ public partial class OverlayWindow : Window
         BtnCircle.Background = tool == AnnoTool.Circle ? hi : Brushes.Transparent;
         BtnEraser.Background = tool == AnnoTool.Eraser ? hi : Brushes.Transparent;
         BtnText.Background = tool == AnnoTool.Text ? hi : Brushes.Transparent;
+        BtnOcr.Background = tool == AnnoTool.OcrRegion ? hi : Brushes.Transparent;
+        BtnPick.Background = tool == AnnoTool.PickColor ? hi : Brushes.Transparent;
     }
 
     private void Color_Click(object sender, RoutedEventArgs e)
@@ -315,26 +387,24 @@ public partial class OverlayWindow : Window
         => ExportSnapshot();
 
     /// <summary>
-    /// 导出当前屏幕快照 + 全部标注叠加 → PNG（SaveFileDialog 选择路径）。
-    /// 截屏区域为主屏（0,0 起，尺寸=覆盖层物理像素尺寸）。
-    /// 注意：跨多显示器布局（副屏负坐标）的精确叠加属后续迭代项。
+    /// 导出主讲显示器快照 + 全部标注叠加 → PNG（SaveFileDialog 选择路径）。
+    /// 截屏区域按 MonitorRouter 的物理边界定位，支持副屏负坐标的多显示器布局。
     /// </summary>
     public void ExportSnapshot()
     {
         try
         {
             var dpi = VisualTreeHelper.GetDpi(this);
-            double scale = dpi.DpiScaleX; // 物理像素 / DIP
-            int pw = (int)Math.Round(ActualWidth * scale);
-            int ph = (int)Math.Round(ActualHeight * scale);
+            int index = SettingsStore.GetInt("PresenterMonitorIndex") ?? MonitorRouter.PrimaryIndex();
+            var bounds = MonitorRouter.GetBoundsPhysical(index);
 
-            using var snapshot = new System.Drawing.Bitmap(pw, ph);
+            using var snapshot = new System.Drawing.Bitmap(bounds.Width, bounds.Height);
             using (var g = System.Drawing.Graphics.FromImage(snapshot))
             {
-                g.CopyFromScreen(0, 0, 0, 0,
-                    new System.Drawing.Size(pw, ph),
+                g.CopyFromScreen(bounds.Left, bounds.Top, 0, 0,
+                    new System.Drawing.Size(bounds.Width, bounds.Height),
                     System.Drawing.CopyPixelOperation.SourceCopy);
-                using var overlay = AnnoCanvas.RenderToBitmap(pw, ph, dpi.PixelsPerInchX);
+                using var overlay = AnnoCanvas.RenderToBitmap(bounds.Width, bounds.Height, dpi.PixelsPerInchX);
                 g.DrawImage(overlay, 0, 0);
             }
 
@@ -350,7 +420,7 @@ public partial class OverlayWindow : Window
             {
                 Filter = "PNG 图片 (*.png)|*.png",
                 FileName = $"MF-annotation_{DateTime.Now:yyyyMMdd_HHmmss}.png",
-                Title = "导出屏幕标注快照"
+                Title = "导出主讲屏标注快照"
             };
             if (dlg.ShowDialog(this) == true)
             {

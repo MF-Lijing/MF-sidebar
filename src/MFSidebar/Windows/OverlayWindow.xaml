@@ -49,6 +49,12 @@
                 <Button x:Name="BtnText" Style="{StaticResource ToolBtn}" Click="BtnText_Click" ToolTip="文字输入">
                     <TextBlock Text="T" FontFamily="Segoe UI" FontSize="16" FontWeight="Bold"/>
                 </Button>
+                <Button x:Name="BtnOcr" Style="{StaticResource ToolBtn}" Click="BtnOcr_Click" ToolTip="框选区域 OCR（仅主讲屏显示结果）">
+                    <TextBlock Text="OCR" FontFamily="Segoe UI" FontSize="11" FontWeight="Bold"/>
+                </Button>
+                <Button x:Name="BtnPick" Style="{StaticResource ToolBtn}" Click="BtnPick_Click" ToolTip="屏幕取色">
+                    <TextBlock Text="&#x1F3A8;" FontFamily="Segoe UI Symbol" FontSize="15"/>
+                </Button>
 
                 <Border Height="1" Background="#55000000" Margin="4,4"/>
 

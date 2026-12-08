@@ -16,12 +16,19 @@ public enum AnnoTool
     Check,
     Cross,
     Wave,
-    Text
+    Text,
+    OcrRegion,
+    PickColor
 }
 
-/// <summary>所有标注的基类：颜色 + 粗细。</summary>
+/// <summary>所有标注的基类：颜色 + 粗细 + 文档/页面/图层元数据（Phase 1 不启用持久化）。</summary>
 public abstract class Annotation
 {
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string? DocId { get; set; }
+    public string? PageId { get; set; }
+    public int Layer { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.Now;
     public Color Color { get; set; } = Colors.Red;
     public double Size { get; set; } = 3;
 }
