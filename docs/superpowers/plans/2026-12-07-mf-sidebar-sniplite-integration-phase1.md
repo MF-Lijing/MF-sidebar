@@ -1305,7 +1305,7 @@ public static class MonitorRouter
     public static IReadOnlyList<MonitorInfo> Enumerate()
     {
         var list = new List<MonitorInfo>();
-        EnumMonitorsProc callback = (hMonitor, hdc, ref Rect rect, data) =>
+        EnumMonitorsProc callback = (IntPtr hMonitor, IntPtr hdc, ref Rect rect, IntPtr data) =>
         {
             var info = new MonitorInfoEx { cbSize = Marshal.SizeOf<MonitorInfoEx>() };
             GetMonitorInfoW(hMonitor, ref info);
