@@ -16,19 +16,27 @@ public static class SessionExportRenderer
 {
     /// <summary>把一帧主讲屏截图与全屏标注层合成为叠加 PNG。</summary>
     public static void RenderOverlay(string path, (int Left, int Top, int Width, int Height) bounds,
-                                     double dpi, AnnotationCanvas canvas)
+                                      double dpi, AnnotationCanvas canvas)
     {
-        using var snapshot = new Bitmap(bounds.Width, bounds.Height);
+        using var snapshot = CaptureScreen(bounds);
         using (var g = Graphics.FromImage(snapshot))
         {
-            g.CopyFromScreen(bounds.Left, bounds.Top, 0, 0,
-                new Size(bounds.Width, bounds.Height), CopyPixelOperation.SourceCopy);
             using var overlay = canvas.RenderToBitmap(bounds.Width, bounds.Height, dpi);
             g.DrawImage(overlay, 0, 0);
         }
         string? dir = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
         snapshot.Save(path, ImageFormat.Png);
+    }
+
+    /// <summary>抓取主讲显示器整屏底图（不含标注层；layered 透明覆盖层不进入屏幕合成）。</summary>
+    public static Bitmap CaptureScreen((int Left, int Top, int Width, int Height) bounds)
+    {
+        var bmp = new Bitmap(bounds.Width, bounds.Height);
+        using (var g = Graphics.FromImage(bmp))
+            g.CopyFromScreen(bounds.Left, bounds.Top, 0, 0,
+                new Size(bounds.Width, bounds.Height), CopyPixelOperation.SourceCopy);
+        return bmp;
     }
 
     /// <summary>从 32bpp 位图取出紧凑 BGRA 字节（去掉行填充、处理负 stride）。</summary>

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -309,6 +310,25 @@ public partial class OverlayWindow : Window
     }
 
     public IntPtr Handle => _handle;
+
+    // ---------- 文档会话（Phase 2）宿主访问器：供 SessionController 屏摄/绑定/还原 ----------
+
+    /// <summary>主讲显示器物理边界（L/T/W/H），供屏摄与叠加图渲染。</summary>
+    public (int Left, int Top, int Width, int Height) PresenterBounds => _presenterBounds;
+
+    /// <summary>画布当前 DPI（RenderToBitmap 需要）。</summary>
+    public double PresenterDpi => VisualTreeHelper.GetDpi(this).PixelsPerInchX;
+
+    /// <summary>标注画布（供绑定、还原、渲染叠加图）。</summary>
+    public AnnotationCanvas Canvas => AnnoCanvas;
+
+    /// <summary>用给定标注替换画布内容（切页 / 恢复会话时调用），不触碰绘制逻辑本身。</summary>
+    public void LoadAnnotations(IEnumerable<Annotation> items)
+    {
+        AnnoCanvas.Annotations.Clear();
+        foreach (var a in items) AnnoCanvas.Annotations.Add(a);
+        AnnoCanvas.InvalidateVisual();
+    }
 
     private static readonly string DiagLog = @"C:\Users\Administrator\AppData\Local\Temp\opencode\mfs_log.txt";
 

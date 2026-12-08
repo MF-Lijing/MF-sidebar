@@ -6,6 +6,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using Microsoft.Win32;
 using MFSidebar.Core.Display;
+using MFSidebar.Core.Documents;
 using MFSidebar.Core.Input;
 using MFSidebar.Core.Settings;
 using MFSidebar.Native;
@@ -26,6 +27,16 @@ public partial class BallWindow : Window
 
     /// <summary>请求配置外部录屏程序路径（右键菜单项触发）。</summary>
     public event Action? RecorderConfigRequested;
+
+    // ---------- 文档会话（Phase 2）事件：具体逻辑由 App + SessionController 承担 ----------
+    public event Action? SessionStartFileRequested;
+    public event Action? SessionStartTempRequested;
+    public event Action? SessionRegisterPageRequested;
+    public event Action? SessionForceNewPageRequested;
+    public event Action? SessionInfoRequested;
+    public event Action? SessionExportRequested;
+    public event Action<string>? SessionResumeRequested;
+    public event Action? SessionEndRequested;
 
     private const int HOTKEY_ID = 1;
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -173,6 +184,50 @@ public partial class BallWindow : Window
 
     private void RecorderConfigMenuItem_Click(object sender, RoutedEventArgs e)
         => RecorderConfigRequested?.Invoke();
+
+    private void SessionStartFile_Click(object sender, RoutedEventArgs e)
+        => SessionStartFileRequested?.Invoke();
+
+    private void SessionStartTemp_Click(object sender, RoutedEventArgs e)
+        => SessionStartTempRequested?.Invoke();
+
+    private void SessionRegisterPage_Click(object sender, RoutedEventArgs e)
+        => SessionRegisterPageRequested?.Invoke();
+
+    private void SessionForceNewPage_Click(object sender, RoutedEventArgs e)
+        => SessionForceNewPageRequested?.Invoke();
+
+    private void SessionInfo_Click(object sender, RoutedEventArgs e)
+        => SessionInfoRequested?.Invoke();
+
+    private void SessionExport_Click(object sender, RoutedEventArgs e)
+        => SessionExportRequested?.Invoke();
+
+    private void SessionEnd_Click(object sender, RoutedEventArgs e)
+        => SessionEndRequested?.Invoke();
+
+    /// <summary>用最近会话列表填充「最近会话」子菜单（App 在开始/结束/切页后调用）。</summary>
+    public void SetRecentSessions(IReadOnlyList<SessionSummary> items)
+    {
+        RecentSessionsMenu.Items.Clear();
+        if (items.Count == 0)
+        {
+            RecentSessionsMenu.Items.Add(new MenuItem
+            {
+                Header = "（暂无会话）",
+                IsEnabled = false,
+                Foreground = Brushes.Gray
+            });
+            return;
+        }
+        foreach (var s in items)
+        {
+            string docId = s.DocId;
+            var item = new MenuItem { Header = s.Label, ToolTip = docId };
+            item.Click += (_, _) => SessionResumeRequested?.Invoke(docId);
+            RecentSessionsMenu.Items.Add(item);
+        }
+    }
 
     private void BuildPresenterMenu()
     {

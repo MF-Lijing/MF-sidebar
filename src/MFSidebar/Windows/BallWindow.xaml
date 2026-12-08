@@ -26,6 +26,19 @@
                           Checked="AutoStartMenuItem_Checked" Unchecked="AutoStartMenuItem_Unchecked"/>
                 <MenuItem Header="设置录屏程序…" Click="RecorderConfigMenuItem_Click"/>
                 <MenuItem x:Name="PresenterMenu" Header="主讲显示器（仅演讲者可见）"/>
+                <MenuItem x:Name="SessionMenu" Header="文档会话（批注副本）">
+                    <MenuItem Header="开始文档会话…" Click="SessionStartFile_Click"/>
+                    <MenuItem Header="临时会话（不选文件）" Click="SessionStartTemp_Click"/>
+                    <Separator/>
+                    <MenuItem Header="登记本页 / 切换页" Click="SessionRegisterPage_Click"/>
+                    <MenuItem Header="强制新页" Click="SessionForceNewPage_Click"/>
+                    <Separator/>
+                    <MenuItem Header="会话信息…" Click="SessionInfo_Click"/>
+                    <MenuItem Header="导出批注副本…" Click="SessionExport_Click"/>
+                    <MenuItem x:Name="RecentSessionsMenu" Header="最近会话"/>
+                    <Separator/>
+                    <MenuItem Header="结束会话" Click="SessionEnd_Click"/>
+                </MenuItem>
                 <Separator/>
                 <MenuItem Header="操作提示：" IsEnabled="False" Foreground="#666666"/>
                 <MenuItem Header="&#x21C4; 点 ⇄ 开启穿透；再点悬浮球或 Alt+Z 返回，标注保留" IsEnabled="False" Foreground="#666666"/>
