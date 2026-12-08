@@ -73,6 +73,20 @@ public class SessionExporterTests : IDisposable
     }
 
     [Fact]
+    public void Export_includes_page_notes_in_markdown()
+    {
+        var s = Sample();
+        s.Pages[0].Notes = "本页讲稿：\n先讲招标范围。";
+
+        SessionExporter.Export(s, _sessionDir, _exportDir);
+
+        string md = File.ReadAllText(Path.Combine(_exportDir, "讲义.md"));
+        Assert.Contains("### 本页备注", md);
+        Assert.Contains("本页讲稿：", md);
+        Assert.Contains("先讲招标范围。", md);
+    }
+
+    [Fact]
     public void Export_refuses_when_output_equals_source_path()
     {
         var s = Sample();

@@ -98,6 +98,51 @@ public class SessionStoreTests : IDisposable
     }
 
     [Fact]
+    public void DefaultRoot_is_portable_next_to_executable_not_C_drive()
+    {
+        string? saved = Environment.GetEnvironmentVariable("MF_SESSION_DIR");
+        try
+        {
+            Environment.SetEnvironmentVariable("MF_SESSION_DIR", null);
+            string root = Path.GetFullPath(SessionStore.DefaultRoot);
+            string expected = Path.GetFullPath(Path.Combine(
+                Path.GetFullPath(AppContext.BaseDirectory), "sessions"));
+            Assert.Equal(expected, root);
+            // 必须不再依赖 %LOCALAPPDATA%
+            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            Assert.False(root.StartsWith(Path.GetFullPath(local), StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("MF_SESSION_DIR", saved);
+        }
+    }
+
+    [Fact]
+    public void Page_notes_survive_save_load_roundtrip()
+    {
+        var s = Sample("d-notes");
+        s.Pages[0].Notes = "第一页讲稿：\n先讲招标范围，再讲评分办法。";
+
+        _store.Save(s);
+        var back = _store.Load("d-notes", out string? warning);
+
+        Assert.Null(warning);
+        Assert.Equal("第一页讲稿：\n先讲招标范围，再讲评分办法。", back.Pages[0].Notes);
+    }
+
+    [Fact]
+    public void ProbeWritable_reports_error_when_root_is_a_file()
+    {
+        Directory.CreateDirectory(_root);
+        string file = Path.Combine(_root, "not-a-dir.txt");
+        File.WriteAllText(file, "x");
+
+        Assert.NotNull(SessionStore.ProbeWritable(file)); // 不可写 → 返回错误信息
+        Assert.Null(SessionStore.ProbeWritable(_root));    // 正常目录 → null
+    }
+
+    [Fact]
     public void ListRecent_is_sorted_and_capped()
     {
         foreach (var (id, stamp) in new[]

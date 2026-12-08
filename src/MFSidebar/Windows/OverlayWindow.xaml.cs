@@ -330,7 +330,7 @@ public partial class OverlayWindow : Window
         AnnoCanvas.InvalidateVisual();
     }
 
-    private static readonly string DiagLog = @"C:\Users\Administrator\AppData\Local\Temp\opencode\mfs_log.txt";
+    private static readonly string DiagLog = System.IO.Path.Combine(AppContext.BaseDirectory, "mfs_log.txt");
 
     private static void Log(string msg)
     {

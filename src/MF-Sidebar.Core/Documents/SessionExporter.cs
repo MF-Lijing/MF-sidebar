@@ -113,6 +113,15 @@ public static class SessionExporter
                 foreach (var t in texts) sb.AppendLine($"> {t.Text!.Replace("\n", "\n> ")}");
                 sb.AppendLine();
             }
+
+            // 本页备注（会话面板里直接编写的内容），逐行原样保留。
+            if (!string.IsNullOrWhiteSpace(page.Notes))
+            {
+                sb.AppendLine("### 本页备注");
+                sb.AppendLine();
+                sb.AppendLine(page.Notes);
+                sb.AppendLine();
+            }
         }
         return sb.ToString();
     }

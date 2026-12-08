@@ -1,4 +1,5 @@
-﻿using System.Windows;
+﻿using System.Diagnostics;
+using System.Windows;
 using System.Windows.Interop;
 using Microsoft.Win32;
 using MFSidebar.Core.Capture;
@@ -41,9 +42,9 @@ public partial class App : Application
         _ball.RecorderConfigRequested += ConfigureRecorder;
         _ball.SessionStartFileRequested += StartSessionWithFile;
         _ball.SessionStartTempRequested += StartSessionTemp;
-        _ball.SessionRegisterPageRequested += () => _sessionController.RegisterPage(false);
-        _ball.SessionForceNewPageRequested += () => _sessionController.RegisterPage(true);
-        _ball.SessionInfoRequested += ShowSessionPanel;
+        _ball.SessionRegisterPageRequested += () => RegisterPageFromMenu(false);
+        _ball.SessionForceNewPageRequested += () => RegisterPageFromMenu(true);
+        _ball.SessionInfoRequested += () => ShowSessionPanel();
         _ball.SessionExportRequested += ExportSession;
         _ball.SessionResumeRequested += ResumeSession;
         _ball.SessionEndRequested += EndSession;
@@ -102,7 +103,8 @@ public partial class App : Application
 
     private static void Log(string msg)
     {
-        try { System.IO.File.AppendAllText(@"C:\Users\Administrator\AppData\Local\Temp\opencode\mfs_log.txt", $"{DateTime.Now:HH:mm:ss.fff} {msg}\n"); } catch { }
+        // 便携：日志也写在 exe 同目录，不在 C 盘留下任何状态。
+        try { System.IO.File.AppendAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "mfs_log.txt"), $"{DateTime.Now:HH:mm:ss.fff} {msg}\n"); } catch { }
     }
 
     private void ConfigureRecorder()
@@ -149,16 +151,40 @@ public partial class App : Application
 
     private void StartSessionTemp() => StartSession(null);
 
+    /// <summary>悬浮球菜单触发登记：必须给出可见反馈并刷新会话面板，避免「点了没反应」。</summary>
+    private void RegisterPageFromMenu(bool forceNew)
+    {
+        if (_sessionController == null) return;
+        string result = _sessionController.RegisterPage(forceNew);
+        ShowSessionPanel(result);
+        RefreshRecentSessions();
+    }
+
     private void StartSession(string? path)
     {
         if (_sessionController == null) return;
         try
         {
             _sessionController.Start(path);
+
+            // 本工具不解析 PDF：直接用系统默认阅读器打开它，让屏幕上真的出现文档内容。
+            // 之后用户在自己的阅读器里翻页，工具只在上方盖透明标注层。
+            if (!string.IsNullOrEmpty(path) && System.IO.File.Exists(path))
+            {
+                try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); }
+                catch (Exception ex) { Log($"Open document failed: {ex.Message}"); }
+            }
+
+            if (!string.IsNullOrEmpty(_sessionController.StorageError))
+                MessageBox.Show(
+                    $"会话目录不可写，标注无法保存到 U 盘：\n{_sessionController.StorageError}\n\n" +
+                    "请换用可写 U 盘，或设置 MF_SESSION_DIR 环境变量指向可写目录。",
+                    "MF-sidebar 文档会话", MessageBoxButton.OK, MessageBoxImage.Warning);
             if (!string.IsNullOrEmpty(_sessionController.LoadWarning))
                 MessageBox.Show(_sessionController.LoadWarning, "MF-sidebar 文档会话",
                     MessageBoxButton.OK, MessageBoxImage.Warning);
-            ShowSessionPanel();
+
+            ShowSessionPanel("会话已开始。在下方可直接编写本页备注；按 Alt+Z 或点悬浮球展开标注层后可用 T 工具书写。");
             RefreshRecentSessions();
         }
         catch (Exception ex)
@@ -177,7 +203,7 @@ public partial class App : Application
             if (!string.IsNullOrEmpty(_sessionController.LoadWarning))
                 MessageBox.Show(_sessionController.LoadWarning, "MF-sidebar 文档会话",
                     MessageBoxButton.OK, MessageBoxImage.Warning);
-            ShowSessionPanel();
+            ShowSessionPanel("已恢复会话。在下方可继续编写本页备注；按 Alt+Z / 点悬浮球展开标注层可继续标注。");
         }
         catch (Exception ex)
         {
@@ -234,12 +260,13 @@ public partial class App : Application
         }
     }
 
-    private void ShowSessionPanel()
+    private void ShowSessionPanel(string? message = null)
     {
         if (_sessionController == null) return;
         if (_sessionPanel is { IsVisible: true })
         {
             _sessionPanel.Refresh();
+            if (message != null) _sessionPanel.SetStatus(message);
             _sessionPanel.Activate();
             return;
         }
@@ -253,6 +280,7 @@ public partial class App : Application
         panel.Top = (bounds.Top + 40) * scale;
         _sessionPanel = panel;
         panel.Show();
+        if (message != null) panel.SetStatus(message);
         panel.Activate();
     }
 

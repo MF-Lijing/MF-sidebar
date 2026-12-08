@@ -123,7 +123,7 @@ public partial class BallWindow : Window
 
     private static void Log(string msg)
     {
-        try { System.IO.File.AppendAllText(@"C:\Users\Administrator\AppData\Local\Temp\opencode\mfs_log.txt", $"{DateTime.Now:HH:mm:ss.fff} {msg}\n"); } catch { }
+        try { System.IO.File.AppendAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "mfs_log.txt"), $"{DateTime.Now:HH:mm:ss.fff} {msg}\n"); } catch { }
     }
 
     private void Ball_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)

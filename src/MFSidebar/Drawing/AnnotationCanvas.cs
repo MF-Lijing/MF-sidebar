@@ -45,7 +45,7 @@ public class AnnotationCanvas : Control
     /// <summary>文字工具下用户点击屏幕某点（请求显示文本输入框），参数为画布坐标。</summary>
     public event Action<Point>? TextPointRequested;
 
-    private static readonly string DiagLog = @"C:\Users\Administrator\AppData\Local\Temp\opencode\mfs_log.txt";
+    private static readonly string DiagLog = System.IO.Path.Combine(AppContext.BaseDirectory, "mfs_log.txt");
 
     // 命中背景：WPF 元素命中测试要求该点渲染了内容，空内容控件会跳过命中。
     // alpha=1 黑色肉眼不可见，但保证全屏任何位置都命中本画布（鼠标事件路由到控件）。

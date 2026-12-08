@@ -16,7 +16,7 @@ public sealed class DocumentSession
     public List<PageRecord> Pages { get; set; } = new();
 }
 
-/// <summary>一页的指纹、页区、底图/叠加图文件名与该页标注。</summary>
+/// <summary>一页的指纹、页区、底图/叠加图文件名、可编辑备注与该页标注。</summary>
 public sealed class PageRecord
 {
     public string PageId { get; set; } = "";
@@ -27,6 +27,10 @@ public sealed class PageRecord
     public RectDto? Region { get; set; }
     public string? SnapshotFile { get; set; }
     public string? OverlayFile { get; set; }
+
+    /// <summary>本页备注：讲稿/批注文字，可在会话面板里直接编辑，随 sidecar 一起保存到 U 盘。</summary>
+    public string Notes { get; set; } = "";
+
     public List<AnnotationDto> Annotations { get; set; } = new();
 }
 

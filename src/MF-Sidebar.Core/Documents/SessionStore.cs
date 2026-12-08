@@ -13,14 +13,35 @@ public sealed class SessionStore
 
     private readonly string _root;
 
+    /// <summary>
+    /// 便携优先：默认放在「MF-Sidebar.exe 所在目录/sessions」，随 U 盘带走。
+    /// 绝不落到 %LOCALAPPDATA%（C 盘），否则换讲台/换电脑时标注会丢。
+    /// 仍可用 MF_SESSION_DIR 环境变量显式覆盖（例如只读光盘运行时指向可写目录）。
+    /// </summary>
     public static string DefaultRoot
     {
         get
         {
             string? env = Environment.GetEnvironmentVariable("MF_SESSION_DIR");
             if (!string.IsNullOrWhiteSpace(env)) return env;
-            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            return Path.Combine(local, "MF-Sidebar", "sessions");
+            return Path.Combine(AppContext.BaseDirectory, "sessions");
+        }
+    }
+
+    /// <summary>探测根目录是否可写（U 盘写保护 / 只读介质时给出明确错误，不静默改写到 C 盘）。</summary>
+    public static string? ProbeWritable(string root)
+    {
+        try
+        {
+            Directory.CreateDirectory(root);
+            string probe = Path.Combine(root, ".writetest-" + Guid.NewGuid().ToString("N"));
+            File.WriteAllText(probe, "ok");
+            File.Delete(probe);
+            return null;
+        }
+        catch (Exception ex)
+        {
+            return ex.Message;
         }
     }
 
