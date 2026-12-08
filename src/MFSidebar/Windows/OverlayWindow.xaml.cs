@@ -34,7 +34,10 @@ public partial class OverlayWindow : Window
     public event Action<OcrResult, NativeBitmap?, int, int>? OcrCompleted;
 
     private NativeBitmap? _lastBitmap;
+    private int _presenterIndex;
+    private (int Left, int Top, int Width, int Height) _presenterBounds;
     private double _physicalToDip = 1.0; // 物理像素 → DIP
+    private double _dipToPhysical = 1.0; // DIP → 物理像素
 
     public OverlayWindow()
     {
@@ -80,17 +83,32 @@ public partial class OverlayWindow : Window
         base.OnSourceInitialized(e);
         _handle = new WindowInteropHelper(this).Handle;
 
-        int index = SettingsStore.GetInt("PresenterMonitorIndex") ?? MonitorRouter.PrimaryIndex();
-        var bounds = MonitorRouter.GetBoundsPhysical(index);
-        _physicalToDip = DpiHelper.Scale(DpiHelper.GetDpi(_handle));
-        Left = bounds.Left * _physicalToDip;
-        Top = bounds.Top * _physicalToDip;
-        Width = bounds.Width * _physicalToDip;
-        Height = bounds.Height * _physicalToDip;
-
+        ApplyPresenterMonitor();
         Win32.SetClickThrough(_handle, true);
         Toolbar.Visibility = Visibility.Collapsed;
-        Log($"OnSourceInitialized presenter={index} L={Left:F0} T={Top:F0} W={Width:F0} H={Height:F0} handle={_handle:X}");
+    }
+
+    /// <summary>按当前主讲显示器重新定位覆盖层，并刷新 DIP↔物理坐标换算缓存。</summary>
+    public void ApplyPresenterMonitor()
+    {
+        _presenterIndex = SettingsStore.GetInt("PresenterMonitorIndex") ?? MonitorRouter.PrimaryIndex();
+        _presenterBounds = MonitorRouter.GetBoundsPhysical(_presenterIndex);
+        _physicalToDip = DpiHelper.Scale(DpiHelper.GetDpi(_handle));
+        _dipToPhysical = 1.0 / _physicalToDip;
+
+        Left = _presenterBounds.Left * _physicalToDip;
+        Top = _presenterBounds.Top * _physicalToDip;
+        Width = _presenterBounds.Width * _physicalToDip;
+        Height = _presenterBounds.Height * _physicalToDip;
+        Log($"ApplyPresenterMonitor presenter={_presenterIndex} L={Left:F0} T={Top:F0} W={Width:F0} H={Height:F0} handle={_handle:X}");
+    }
+
+    /// <summary>画布 DIP 坐标 → 主讲显示器物理屏幕坐标（含显示器原点偏移）。</summary>
+    private (int X, int Y) ToPhysical(Point dip)
+    {
+        return (
+            (int)Math.Round(_presenterBounds.Left + dip.X * _dipToPhysical),
+            (int)Math.Round(_presenterBounds.Top + dip.Y * _dipToPhysical));
     }
 
     private void Window_MouseDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
@@ -198,19 +216,16 @@ public partial class OverlayWindow : Window
 
         try
         {
-            var screen = new SnpRect(
-                (int)Math.Round(dipRect.Left * _physicalToDip),
-                (int)Math.Round(dipRect.Top * _physicalToDip),
-                (int)Math.Round(dipRect.Right * _physicalToDip),
-                (int)Math.Round(dipRect.Bottom * _physicalToDip));
+            var (left, top) = ToPhysical(dipRect.TopLeft);
+            var (right, bottom) = ToPhysical(dipRect.BottomRight);
+            var screen = new SnpRect(left, top, right, bottom);
 
             _lastBitmap?.Dispose();
             _lastBitmap = Capture.Capture(screen);
             var result = Ocr.Recognize(_lastBitmap);
             Log($"OCR done: {result.Lines.Count} lines, {result.Text.Length} chars");
-            OcrCompleted?.Invoke(result, _lastBitmap,
-                (int)Math.Round(dipRect.Right * _physicalToDip),
-                (int)Math.Round(dipRect.Top * _physicalToDip));
+            var (pinX, pinY) = ToPhysical(new Point(dipRect.Right, dipRect.Top));
+            OcrCompleted?.Invoke(result, _lastBitmap, pinX, pinY);
         }
         catch (Exception ex)
         {
@@ -225,8 +240,7 @@ public partial class OverlayWindow : Window
         if (ColorPicker == null) return;
         try
         {
-            int x = (int)Math.Round(dipPoint.X * _physicalToDip);
-            int y = (int)Math.Round(dipPoint.Y * _physicalToDip);
+            var (x, y) = ToPhysical(dipPoint);
             int color = ColorPicker.Pick(x, y);
             int r = color & 0xFF, g = (color >> 8) & 0xFF, b = (color >> 16) & 0xFF;
             AnnoCanvas.StrokeColor = Color.FromRgb((byte)r, (byte)g, (byte)b);
@@ -395,8 +409,7 @@ public partial class OverlayWindow : Window
         try
         {
             var dpi = VisualTreeHelper.GetDpi(this);
-            int index = SettingsStore.GetInt("PresenterMonitorIndex") ?? MonitorRouter.PrimaryIndex();
-            var bounds = MonitorRouter.GetBoundsPhysical(index);
+            var bounds = _presenterBounds;
 
             using var snapshot = new System.Drawing.Bitmap(bounds.Width, bounds.Height);
             using (var g = System.Drawing.Graphics.FromImage(snapshot))

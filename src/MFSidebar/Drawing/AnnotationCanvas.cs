@@ -642,7 +642,7 @@ public class AnnotationCanvas : Control
     /// <summary>
     /// 将当前标注渲染为位图（仅标注层，透明背景，alpha=1 命中背景不可见）。
     /// width/height 为目标物理像素尺寸，dpi 为目标设备 DPI（默认 96）。
-    /// 画布坐标为覆盖层客户区坐标 == 主屏屏幕坐标（覆盖层位于虚拟屏幕原点）。
+    /// 画布坐标为覆盖层客户区 DIP；覆盖层按主讲显示器定位，渲染为物理像素时需按该显示器 DPI 与原点换算。
     /// </summary>
     public System.Drawing.Bitmap RenderToBitmap(int width, int height, double dpi = 96)
     {

@@ -111,6 +111,7 @@ public partial class App : Application
         }
         else
         {
+            _overlay.ApplyPresenterMonitor(); // 右键菜单切换主讲屏后，下次展开生效
             _overlay.Show();
             _overlay.EnterDrawMode();
             _ball.BringToFront();
