@@ -24,6 +24,7 @@
                 <MenuItem x:Name="AutoStartMenuItem" Header="开机自启" IsCheckable="True"
                           Checked="AutoStartMenuItem_Checked" Unchecked="AutoStartMenuItem_Unchecked"/>
                 <MenuItem Header="设置录屏程序…" Click="RecorderConfigMenuItem_Click"/>
+                <MenuItem x:Name="PresenterMenu" Header="主讲显示器（仅演讲者可见）"/>
                 <Separator/>
                 <MenuItem Header="操作提示：" IsEnabled="False" Foreground="#666666"/>
                 <MenuItem Header="&#x21C4; 点 ⇄ 开启穿透，再点 ⇄ 切回继续画" IsEnabled="False" Foreground="#666666"/>

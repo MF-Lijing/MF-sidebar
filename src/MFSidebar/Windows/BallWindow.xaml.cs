@@ -1,8 +1,13 @@
 using System.Diagnostics;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Media;
 using Microsoft.Win32;
+using MFSidebar.Core.Display;
+using MFSidebar.Core.Input;
+using MFSidebar.Core.Settings;
 using MFSidebar.Native;
 
 namespace MFSidebar.Windows;
@@ -34,6 +39,7 @@ public partial class BallWindow : Window
     private bool _isDragging;
     private HwndSource? _source;
     private IntPtr _handle;
+    private HotkeyService? _hotkeys;
 
     public BallWindow()
     {
@@ -54,14 +60,20 @@ public partial class BallWindow : Window
         _handle = new WindowInteropHelper(this).Handle;
         _source = HwndSource.FromHwnd(_handle);
         _source?.AddHook(WndProc);
-        bool ok = Win32.RegisterHotKey(_handle, HOTKEY_ID, Win32.MOD_ALT, Win32.VK_Z);
+
+        _hotkeys = new HotkeyService(_handle, HOTKEY_ID);
+        bool ok = _hotkeys.RegisterAltZ();
         Log($"Hotkey Alt+Z registered: {ok} (handle={_handle})");
+        if (!ok) MessageBox.Show(this, "Alt+Z 已被其他程序占用。标注层仍可点击悬浮球展开。", "MF-sidebar",
+            MessageBoxButton.OK, MessageBoxImage.Warning);
+
+        BuildPresenterMenu();
     }
 
     protected override void OnClosed(EventArgs e)
     {
-        if (_handle != IntPtr.Zero)
-            Win32.UnregisterHotKey(_handle, HOTKEY_ID);
+        _hotkeys?.Dispose();
+        _hotkeys = null;
         _source?.RemoveHook(WndProc);
         base.OnClosed(e);
     }
@@ -161,4 +173,39 @@ public partial class BallWindow : Window
 
     private void RecorderConfigMenuItem_Click(object sender, RoutedEventArgs e)
         => RecorderConfigRequested?.Invoke();
+
+    private void BuildPresenterMenu()
+    {
+        var monitors = MonitorRouter.Enumerate();
+        int current = SettingsStore.GetInt("PresenterMonitorIndex") ?? MonitorRouter.PrimaryIndex();
+        PresenterMenu.Items.Clear();
+        for (int i = 0; i < monitors.Count; i++)
+        {
+            int index = i;
+            var item = new MenuItem
+            {
+                Header = $"{i}: {monitors[i].DeviceName}  ({monitors[i].Left},{monitors[i].Top}) {(monitors[i].IsPrimary ? "主屏" : "")}",
+                IsCheckable = true,
+                IsChecked = i == current
+            };
+            item.Click += (_, _) =>
+            {
+                SettingsStore.SetInt("PresenterMonitorIndex", index);
+                foreach (var sibling in PresenterMenu.Items.OfType<MenuItem>())
+                    sibling.IsChecked = ReferenceEquals(sibling, item);
+                MessageBox.Show(this, "主讲显示器已切换。下次展开标注层时生效。", "MF-sidebar");
+            };
+            PresenterMenu.Items.Add(item);
+        }
+
+        if (monitors.Count <= 1)
+        {
+            PresenterMenu.Items.Add(new MenuItem
+            {
+                Header = "仅检测到一块屏幕：标注层将同屏显示（投影内容会同步显示标注）",
+                IsEnabled = false,
+                Foreground = Brushes.Gray
+            });
+        }
+    }
 }
