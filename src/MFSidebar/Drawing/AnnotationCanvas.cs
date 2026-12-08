@@ -51,6 +51,11 @@ public class AnnotationCanvas : Control
     // alpha=1 黑色肉眼不可见，但保证全屏任何位置都命中本画布（鼠标事件路由到控件）。
     private static readonly Brush HitBrush = new SolidColorBrush(Color.FromArgb(0x01, 0, 0, 0));
 
+    // 思源字体（思源黑体 / 思源宋体），带回退链；绘制文字与命中包围盒共用，保证一致。
+    private static readonly Typeface HandFont = new Typeface(
+        new FontFamily("Noto Sans SC, Noto Serif SC, Microsoft YaHei"),
+        FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
+
     private static void Log(string msg)
     {
         try { System.IO.File.AppendAllText(DiagLog, $"{DateTime.Now:HH:mm:ss.fff} {msg}\n"); } catch { }
@@ -113,6 +118,67 @@ public class AnnotationCanvas : Control
         }
     }
 
+    // ---------- 手写感绘制工具 ----------
+    // 抖动全部基于标注坐标的确定性函数（不使用 Random），
+    // 因此同一标注在预览、重绘、导出（RenderToBitmap）中形态完全一致。
+
+    /// <summary>确定性伪随机抖动：两个不同频率的正弦叠加，幅度由调用方控制。</summary>
+    private static double Wobble(double t, double amp, int seed)
+        => (Math.Sin(t * 37.0 + seed) * 0.6 + Math.Sin(t * 13.0 + seed * 1.7 + 1.3) * 0.4) * amp;
+
+    /// <summary>
+    /// 把线段 a→b 细分，并沿法向叠加轻微确定性抖动，生成"手写笔画"点列。
+    /// env=sin(πt) 使端点抖动收敛为 0，保证笔画端点与交汇点严格对齐。
+    /// pts 已有内容时跳过重复起点，便于把多段笔画连成一条连续路径。
+    /// </summary>
+    private static void AppendHandSegment(List<Point> pts, Point a, Point b, double size, int seed)
+    {
+        double dx = b.X - a.X, dy = b.Y - a.Y;
+        double len = Math.Sqrt(dx * dx + dy * dy);
+        if (len < 1) { pts.Add(b); return; }
+        double nx = -dy / len, ny = dx / len; // 单位法向
+        int steps = Math.Max(6, (int)(len / 8));
+        double amp = Math.Min(2.2, size * 0.45 + 0.6);
+        int start = pts.Count > 0 ? 1 : 0;
+        for (int i = start; i <= steps; i++)
+        {
+            double t = (double)i / steps;
+            double env = Math.Sin(Math.PI * t);
+            double j = Wobble(t, amp * env, seed);
+            pts.Add(new Point(a.X + dx * t + nx * j, a.Y + dy * t + ny * j));
+        }
+    }
+
+    /// <summary>
+    /// 用二次贝塞尔把点列连成平滑路径：以相邻点中点为端点、原顶点为控制点，
+    /// 使折线转角圆润不锐利（对勾交汇处、波浪波峰都因此变柔和）。
+    /// </summary>
+    private static void DrawSmoothPath(DrawingContext dc, Pen pen, IReadOnlyList<Point> pts)
+    {
+        if (pts.Count < 2) return;
+        var geo = new StreamGeometry();
+        using (var gc = geo.Open())
+        {
+            gc.BeginFigure(pts[0], false, false);
+            if (pts.Count == 2)
+            {
+                gc.LineTo(pts[1], true, false);
+            }
+            else
+            {
+                for (int i = 1; i < pts.Count - 1; i++)
+                {
+                    var mid = new Point((pts[i].X + pts[i + 1].X) * 0.5,
+                                        (pts[i].Y + pts[i + 1].Y) * 0.5);
+                    gc.QuadraticBezierTo(pts[i], mid, true, false);
+                }
+                gc.LineTo(pts[pts.Count - 1], true, false);
+            }
+        }
+        geo.Freeze();
+        dc.DrawGeometry(null, pen, geo);
+    }
+
     private static void DrawStroke(DrawingContext dc, StrokeAnnotation s)
     {
         var pts = s.Points;
@@ -173,7 +239,10 @@ public class AnnotationCanvas : Control
             EndLineCap = PenLineCap.Round,
             LineJoin = PenLineJoin.Round
         };
-        dc.DrawRectangle(null, pen, new Rect(a.Start, a.End));
+        var rect = new Rect(a.Start, a.End);
+        // 圆角矩形：转角不再锐利，半径随较短边自适应，最大 8 DIP。
+        double radius = Math.Min(8, Math.Min(rect.Width, rect.Height) / 6);
+        dc.DrawRoundedRectangle(null, pen, rect, radius, radius);
     }
 
     private static void DrawCircle(DrawingContext dc, CircleAnnotation a)
@@ -187,13 +256,14 @@ public class AnnotationCanvas : Control
         dc.DrawGeometry(null, pen, geo);
     }
 
-    /// <summary>直线：Start→End 单线段。</summary>
+    /// <summary>直线：Start→End 单线段，Round 线帽/连接使端点与转角圆润。</summary>
     private static void DrawLine(DrawingContext dc, LineAnnotation a)
     {
         var pen = new Pen(new SolidColorBrush(a.Color), a.Size)
         {
             StartLineCap = PenLineCap.Round,
-            EndLineCap = PenLineCap.Round
+            EndLineCap = PenLineCap.Round,
+            LineJoin = PenLineJoin.Round
         };
         dc.DrawLine(pen, a.Start, a.End);
     }
@@ -221,22 +291,32 @@ public class AnnotationCanvas : Control
         double k = s / Math.Sqrt(5);           // L1 = k
         var bottom = new Point(a.Start.X + k / Math.Sqrt(2), a.Start.Y + k / Math.Sqrt(2)); // 最低点
         var longEnd = new Point(bottom.X + 2 * k / Math.Sqrt(2), bottom.Y - 2 * k / Math.Sqrt(2)); // 右上顶点
-        dc.DrawLine(pen, a.Start, bottom);     // 短笔：左上顶点 → 最低点
-        dc.DrawLine(pen, bottom, longEnd);     // 长笔：最低点 → 右上顶点
+        // 手写感：把两笔细分为带确定性轻抖动的点列，再连成一条平滑路径（交汇转角圆润）。
+        var pts = new List<Point>();
+        int seed = (int)(a.Start.X + a.End.Y) & 0x7f;
+        AppendHandSegment(pts, a.Start, bottom, a.Size, seed);
+        AppendHandSegment(pts, bottom, longEnd, a.Size, seed + 11);
+        DrawSmoothPath(dc, pen, pts);
     }
 
-    /// <summary>叉：以 Start/End 为对角点的两条交叉线（X 形）。</summary>
+    /// <summary>叉：以 Start/End 为对角点的两条交叉线（X 形），手写抖动 + 圆润笔端。</summary>
     private static void DrawCross(DrawingContext dc, CrossAnnotation a)
     {
         var pen = new Pen(new SolidColorBrush(a.Color), a.Size)
         {
             StartLineCap = PenLineCap.Round,
-            EndLineCap = PenLineCap.Round
+            EndLineCap = PenLineCap.Round,
+            LineJoin = PenLineJoin.Round
         };
-        dc.DrawLine(pen, a.Start, a.End);
         var anti = new Point(a.Start.X, a.End.Y);
         var anti2 = new Point(a.End.X, a.Start.Y);
-        dc.DrawLine(pen, anti, anti2);
+        int seed = (int)(a.Start.X + a.End.X) & 0x7f;
+        var p1 = new List<Point>();
+        AppendHandSegment(p1, a.Start, a.End, a.Size, seed);
+        DrawSmoothPath(dc, pen, p1);
+        var p2 = new List<Point>();
+        AppendHandSegment(p2, anti, anti2, a.Size, seed + 23);
+        DrawSmoothPath(dc, pen, p2);
     }
 
     /// <summary>
@@ -248,7 +328,8 @@ public class AnnotationCanvas : Control
         var pen = new Pen(new SolidColorBrush(a.Color), a.Size)
         {
             StartLineCap = PenLineCap.Round,
-            EndLineCap = PenLineCap.Round
+            EndLineCap = PenLineCap.Round,
+            LineJoin = PenLineJoin.Round
         };
         double dx = a.End.X - a.Start.X;
         double dy = a.End.Y - a.Start.Y;
@@ -259,27 +340,24 @@ public class AnnotationCanvas : Control
         double waveLen = 26.0;            // 单个波的波长（固定）
         double amplitude = a.Size + 2;    // 幅度（固定，仅随粗细略变）
         int waves = Math.Max(1, (int)Math.Round(len / waveLen)); // 波数随长度增加
-        int segments = Math.Max(8, waves * 12);
-        var pts = new Point[segments + 1];
+        int segments = Math.Max(16, waves * 20);
+        int seed = (int)(a.Start.X + a.End.Y) & 0x7f;
+        var pts = new List<Point>(segments + 1);
         for (int i = 0; i <= segments; i++)
         {
             double t = (double)i / segments;
-            // 沿主线前进 + 垂直方向的摆动（相位随总波数变化）
             double along = t * len;
-            double perp = Math.Sin(t * waves * 2 * Math.PI) * amplitude;
+            // 基础正弦波 + 两个不同频率的确定性轻抖动 → 手写、非机械光滑；
+            // env 使首尾抖动收敛为 0，保证起止点仍落在 Start/End。
+            double env = Math.Sin(Math.PI * t);
+            double wobble = (Math.Sin(t * 41.0 + seed) * 0.22
+                           + Math.Sin(t * 17.0 + seed * 1.3 + 1.3) * 0.12) * amplitude * env;
+            double perp = Math.Sin(t * waves * 2 * Math.PI) * amplitude + wobble;
             double px = a.Start.X + along * Math.Cos(angle) - perp * Math.Sin(angle);
             double py = a.Start.Y + along * Math.Sin(angle) + perp * Math.Cos(angle);
-            pts[i] = new Point(px, py);
+            pts.Add(new Point(px, py));
         }
-        var geo = new StreamGeometry();
-        using (var gc = geo.Open())
-        {
-            gc.BeginFigure(pts[0], false, false);
-            for (int i = 1; i <= segments; i++)
-                gc.LineTo(pts[i], true, false);
-        }
-        geo.Freeze();
-        dc.DrawGeometry(null, pen, geo);
+        DrawSmoothPath(dc, pen, pts);
     }
 
     /// <summary>文字标注：用 FormattedText 绘制（原生支持中文，字号可放大）。</summary>
@@ -290,7 +368,7 @@ public class AnnotationCanvas : Control
             t.Text,
             System.Globalization.CultureInfo.CurrentUICulture,
             FlowDirection.LeftToRight,
-            new Typeface("Microsoft YaHei"),
+            HandFont,
             t.FontSize,
             new SolidColorBrush(t.Color),
             1.0); // PixelsPerDip：主屏默认 96 DPI
@@ -548,7 +626,7 @@ public class AnnotationCanvas : Control
                 var ft = new FormattedText(t.Text,
                     System.Globalization.CultureInfo.CurrentUICulture,
                     FlowDirection.LeftToRight,
-                    new Typeface("Microsoft YaHei"), t.FontSize,
+                    HandFont, t.FontSize,
                     new SolidColorBrush(t.Color), 1.0);
                 var rect = new Rect(t.Pos, new Size(ft.Width, ft.Height));
                 rect.Inflate(r, r);

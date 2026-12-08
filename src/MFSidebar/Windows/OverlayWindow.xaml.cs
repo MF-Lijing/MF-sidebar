@@ -49,6 +49,15 @@ public partial class OverlayWindow : Window
     private double _toolbarDownX;
     private double _toolbarDownY;
 
+    // 文字输入框拖动（按住标题条/容器空白处移动，仅改 TextInputContainer 的 RenderTransform）
+    private bool _textDragging;
+    private Point _textDragDownPos;
+    private double _textDragDownX;
+    private double _textDragDownY;
+
+    // 输入框容器顶部装饰高度（2px 边框 + 22px 标题条）：提交文字时折算，保证视觉位置一致。
+    private const double TextInputChromeHeight = 24;
+
     public OverlayWindow()
     {
         InitializeComponent();
@@ -63,13 +72,15 @@ public partial class OverlayWindow : Window
         // 若上一次文字尚未提交，先提交，避免点击别处时丢失输入。
         AnnoCanvas.TextPointRequested += pos =>
         {
-            if (TextInputBox.Visibility == Visibility.Visible)
+            if (TextInputContainer.Visibility == Visibility.Visible)
                 CommitText();
             _textPos = pos;
             TextInputBox.Text = "";
-            TextInputBox.Visibility = Visibility.Visible;
-            // Grid 内用 Margin 定位（Left=LeftMargin, Top=TopMargin）
-            TextInputBox.Margin = new Thickness(pos.X, pos.Y, 0, 0);
+            TextInputTranslate.X = 0;
+            TextInputTranslate.Y = 0;
+            TextInputContainer.Visibility = Visibility.Visible;
+            // Grid 内用 Margin 定位（Left=LeftMargin, Top=TopMargin）；减去标题条高度让文字与提交位置对齐。
+            TextInputContainer.Margin = new Thickness(pos.X, pos.Y - TextInputChromeHeight, 0, 0);
             TextInputBox.Focus();
             Log($"TextInput shown at {pos}");
         };
@@ -108,9 +119,11 @@ public partial class OverlayWindow : Window
         var newBounds = MonitorRouter.GetBoundsPhysical(_presenterIndex);
         if (_hasPresenterBounds && newBounds != _presenterBounds)
         {
-            // 主讲显示器变化后，工具栏相对位置归零，避免留在屏外。
+            // 主讲显示器变化后，工具栏/输入框相对位置归零，避免留在屏外。
             ToolbarTranslate.X = 0;
             ToolbarTranslate.Y = 0;
+            TextInputTranslate.X = 0;
+            TextInputTranslate.Y = 0;
         }
         _presenterBounds = newBounds;
         _hasPresenterBounds = true;
@@ -241,6 +254,58 @@ public partial class OverlayWindow : Window
         Toolbar.ReleaseMouseCapture();
         e.Handled = true;
         Log($"Toolbar drag end X={ToolbarTranslate.X:F0} Y={ToolbarTranslate.Y:F0}");
+    }
+
+    // ---------- 文字输入框拖动 ----------
+
+    /// <summary>点在文本区时不拖动（保留插入符/选区）；点在标题条或容器空白处才拖动。</summary>
+    private bool IsTextDragSource(DependencyObject? source)
+    {
+        DependencyObject? d = source;
+        while (d != null)
+        {
+            if (d is TextBox) return false;
+            if (ReferenceEquals(d, TextInputContainer)) return true;
+            d = VisualTreeHelper.GetParent(d);
+        }
+        return false;
+    }
+
+    private void TextInputContainer_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (!IsTextDragSource(e.OriginalSource as DependencyObject)) return;
+        _textDragging = true;
+        _textDragDownPos = e.GetPosition(this);
+        _textDragDownX = TextInputTranslate.X;
+        _textDragDownY = TextInputTranslate.Y;
+        TextInputContainer.CaptureMouse();
+        e.Handled = true;
+        Log("TextInput drag start");
+    }
+
+    private void TextInputContainer_PreviewMouseMove(object sender, MouseEventArgs e)
+    {
+        if (!_textDragging) return;
+        var pos = e.GetPosition(this);
+        TextInputTranslate.X = _textDragDownX + (pos.X - _textDragDownPos.X);
+        TextInputTranslate.Y = _textDragDownY + (pos.Y - _textDragDownPos.Y);
+        e.Handled = true;
+    }
+
+    private void TextInputContainer_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (!_textDragging) return;
+        _textDragging = false;
+        TextInputContainer.ReleaseMouseCapture();
+        // 把位移折进 Margin 并同步 _textPos，保证提交文字落在拖动后的位置，随后 Transform 归零。
+        double dx = TextInputTranslate.X, dy = TextInputTranslate.Y;
+        _textPos = new Point(_textPos.X + dx, _textPos.Y + dy);
+        TextInputContainer.Margin = new Thickness(_textPos.X, _textPos.Y - TextInputChromeHeight, 0, 0);
+        TextInputTranslate.X = 0;
+        TextInputTranslate.Y = 0;
+        TextInputBox.Focus(); // 拖动后恢复输入焦点，便于继续打字
+        e.Handled = true;
+        Log($"TextInput drag end -> {_textPos}");
     }
 
     public IntPtr Handle => _handle;
@@ -399,7 +464,7 @@ public partial class OverlayWindow : Window
     private void CommitText()
     {
         var txt = TextInputBox.Text;
-        TextInputBox.Visibility = Visibility.Collapsed;
+        TextInputContainer.Visibility = Visibility.Collapsed;
         TextInputBox.Clear();
         if (!string.IsNullOrWhiteSpace(txt))
         {
@@ -425,7 +490,7 @@ public partial class OverlayWindow : Window
         }
         else if (e.Key == Key.Escape)
         {
-            TextInputBox.Visibility = Visibility.Collapsed;
+            TextInputContainer.Visibility = Visibility.Collapsed;
             TextInputBox.Clear();
             e.Handled = true;
         }
@@ -433,7 +498,9 @@ public partial class OverlayWindow : Window
 
     private void TextInputBox_LostFocus(object sender, RoutedEventArgs e)
     {
-        if (TextInputBox.Visibility == Visibility.Visible)
+        // 拖动起步时 Preview 已置 _textDragging；此时焦点变化不应误提交文字。
+        if (_textDragging) return;
+        if (TextInputContainer.Visibility == Visibility.Visible)
             CommitText();
     }
 
@@ -522,7 +589,7 @@ public partial class OverlayWindow : Window
     private void SetTool(AnnoTool tool)
     {
         // 切换到其他工具时，若有未提交文本先提交
-        if (tool != AnnoTool.Text && TextInputBox.Visibility == Visibility.Visible)
+        if (tool != AnnoTool.Text && TextInputContainer.Visibility == Visibility.Visible)
             CommitText();
 
         AnnoCanvas.Tool = tool;

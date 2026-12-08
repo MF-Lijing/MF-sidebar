@@ -112,16 +112,34 @@
             </StackPanel>
         </Border>
 
-        <!-- 文字输入框（文字工具点击后出现） -->
-        <TextBox x:Name="TextInputBox"
-                 Visibility="Collapsed"
-                 Background="#E8FFFFFF" Foreground="#FF000000"
-                 BorderBrush="#2E7CF6" BorderThickness="2"
-                 FontFamily="Microsoft YaHei" FontSize="48"
-                 AcceptsReturn="True" TextWrapping="Wrap"
-                 HorizontalAlignment="Left" VerticalAlignment="Top"
-                 MinWidth="120" MinHeight="60"
-                 KeyDown="TextInputBox_KeyDown"
-                 LostFocus="TextInputBox_LostFocus"/>
+        <!-- 文字输入框（文字工具点击后出现）：外层容器带标题条，可按住空白处拖动 -->
+        <Border x:Name="TextInputContainer"
+                Visibility="Collapsed"
+                HorizontalAlignment="Left" VerticalAlignment="Top"
+                Background="#E8FFFFFF" BorderBrush="#2E7CF6" BorderThickness="2"
+                CornerRadius="6"
+                PreviewMouseLeftButtonDown="TextInputContainer_PreviewMouseLeftButtonDown"
+                PreviewMouseMove="TextInputContainer_PreviewMouseMove"
+                PreviewMouseLeftButtonUp="TextInputContainer_PreviewMouseLeftButtonUp">
+            <Border.RenderTransform>
+                <TranslateTransform x:Name="TextInputTranslate"/>
+            </Border.RenderTransform>
+            <StackPanel>
+                <!-- 拖动标题条：按住此处可用鼠标移动整个输入框 -->
+                <Border x:Name="TextInputHandle" Height="22" Cursor="SizeAll"
+                        Background="#332E7CF6">
+                    <TextBlock Text="✥ 按住拖动" FontSize="11" Foreground="#2E7CF6"
+                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+                <TextBox x:Name="TextInputBox"
+                         Background="Transparent" Foreground="#FF000000"
+                         BorderThickness="0"
+                         FontFamily="Noto Sans SC, Noto Serif SC, Microsoft YaHei" FontSize="48"
+                         AcceptsReturn="True" TextWrapping="Wrap"
+                         MinWidth="120" MinHeight="60"
+                         KeyDown="TextInputBox_KeyDown"
+                         LostFocus="TextInputBox_LostFocus"/>
+            </StackPanel>
+        </Border>
     </Grid>
 </Window>

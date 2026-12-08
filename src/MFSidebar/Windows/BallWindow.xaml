@@ -6,7 +6,7 @@
         Topmost="True" AllowsTransparency="True" Background="Transparent">
     <Border x:Name="Ball"
             Width="44" Height="44" CornerRadius="22"
-            Background="#2E7CF6" Cursor="Hand"
+            Background="#BF2E7CF6" Cursor="Hand"
             ToolTip="单击展开/收起标注层（Alt+Z）；按住拖动；右键更多设置"
             MouseLeftButtonDown="Ball_MouseLeftButtonDown"
             MouseMove="Ball_MouseMove"
@@ -34,7 +34,7 @@
                 <Separator/>
                 <MenuItem Header="退出 MF-sidebar" Click="ExitMenuItem_Click"/>
                 <Separator/>
-                <MenuItem Header="&#xA9; 2026 MF-CubIC&#x2122; v0.0.1" IsEnabled="False" Foreground="#888888"/>
+                <MenuItem Header="&#xA9; 2026 MF-CubIC&#x2122; v0.0.2" IsEnabled="False" Foreground="#888888"/>
             </ContextMenu>
         </Border.ContextMenu>
     </Border>
