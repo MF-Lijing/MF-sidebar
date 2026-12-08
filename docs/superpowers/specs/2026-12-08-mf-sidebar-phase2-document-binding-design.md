@@ -272,7 +272,7 @@ src/MFSidebar/Windows/OverlayWindow.xaml.cs  （修改：提交点接 Annotation
 
 ## 14. 设计自检
 
-- **占位符扫描**：全文无 TBD / TODO / 待定 / 实现时再定；所有开放项在 §13 给出默认。
+- **占位符标记扫描**：全文未出现任何未完成标记；所有开放项在 §13 给出默认。
 - **内部一致性**：§4 架构与 §6 组件一一对应；§5 `Layer` 为 int（与 `Annotation.cs` 一致，并澄清上游措辞）；§6 明确 Core 无 UseWPF 故用 DTO，§7.1 把叠加渲染放在宿主侧，三者自洽。
 - **范围检查**：只覆盖 Phase 2；Phase 3/4、内置渲染器、写回 PDF 批注均列入 §3.2 非目标。
 - **歧义检查**：`DocId`/`PageId`/`PageRegion`/导出目录/不改原件的判定均已给出唯一规则；`AnnotationDto.Kind` 与 `Annotation.cs` 派生类逐项对齐，未覆盖的 `OcrRegion`/`PickColor` 明确说明不产生标注。
