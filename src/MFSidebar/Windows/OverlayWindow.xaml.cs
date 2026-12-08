@@ -184,7 +184,7 @@ public partial class OverlayWindow : Window
         {
             res["ToolTextBrush"] = new SolidColorBrush(Color.FromRgb(0x1F, 0x24, 0x2B));
             res["ToolSubtleTextBrush"] = new SolidColorBrush(Color.FromArgb(0xAA, 0x1F, 0x24, 0x2B));
-            res["ToolPanelBrush"] = new SolidColorBrush(Color.FromArgb(0xE6, 0xFF, 0xFF, 0xFF));
+            res["ToolPanelBrush"] = new SolidColorBrush(Color.FromArgb(0x99, 0xFF, 0xFF, 0xFF));
             res["ToolBorderBrush"] = new SolidColorBrush(Color.FromArgb(0x66, 0x00, 0x00, 0x00));
             res["ToolSeparatorBrush"] = new SolidColorBrush(Color.FromArgb(0x55, 0x00, 0x00, 0x00));
         }
@@ -192,7 +192,7 @@ public partial class OverlayWindow : Window
         {
             res["ToolTextBrush"] = new SolidColorBrush(Color.FromRgb(0xF5, 0xF7, 0xFA));
             res["ToolSubtleTextBrush"] = new SolidColorBrush(Color.FromArgb(0xAA, 0xF5, 0xF7, 0xFA));
-            res["ToolPanelBrush"] = new SolidColorBrush(Color.FromArgb(0xE6, 0x18, 0x1C, 0x24));
+            res["ToolPanelBrush"] = new SolidColorBrush(Color.FromArgb(0x99, 0x18, 0x1C, 0x24));
             res["ToolBorderBrush"] = new SolidColorBrush(Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF));
             res["ToolSeparatorBrush"] = new SolidColorBrush(Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF));
         }

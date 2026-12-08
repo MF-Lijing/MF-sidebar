@@ -16,7 +16,7 @@
                 HorizontalAlignment="Right" VerticalAlignment="Top"
                 Margin="0,24,16,0" Padding="4"
                 Background="{DynamicResource ToolPanelBrush}" CornerRadius="10"
-                BorderBrush="{DynamicResource ToolBorderBrush}" BorderThickness="1"
+                BorderThickness="0"
                 MouseLeftButtonDown="Toolbar_MouseLeftButtonDown"
                 MouseMove="Toolbar_MouseMove"
                 MouseLeftButtonUp="Toolbar_MouseLeftButtonUp">

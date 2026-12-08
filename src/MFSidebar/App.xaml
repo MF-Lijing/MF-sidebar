@@ -5,7 +5,7 @@
         <!-- 工具栏主题画笔：代码按屏幕底色动态替换，保证深色/浅色背景下都可读 -->
         <SolidColorBrush x:Key="ToolTextBrush" Color="#1F242B"/>
         <SolidColorBrush x:Key="ToolSubtleTextBrush" Color="#AA1F242B"/>
-        <SolidColorBrush x:Key="ToolPanelBrush" Color="#E6FFFFFF"/>
+        <SolidColorBrush x:Key="ToolPanelBrush" Color="#99FFFFFF"/>
         <SolidColorBrush x:Key="ToolBorderBrush" Color="#66000000"/>
         <SolidColorBrush x:Key="ToolSeparatorBrush" Color="#55000000"/>
 
