@@ -15,8 +15,14 @@
         <Border x:Name="Toolbar"
                 HorizontalAlignment="Right" VerticalAlignment="Top"
                 Margin="0,24,16,0" Padding="4"
-                Background="Transparent" CornerRadius="10"
-                BorderBrush="Transparent" BorderThickness="0">
+                Background="{DynamicResource ToolPanelBrush}" CornerRadius="10"
+                BorderThickness="0"
+                MouseLeftButtonDown="Toolbar_MouseLeftButtonDown"
+                MouseMove="Toolbar_MouseMove"
+                MouseLeftButtonUp="Toolbar_MouseLeftButtonUp">
+            <Border.RenderTransform>
+                <TranslateTransform x:Name="ToolbarTranslate"/>
+            </Border.RenderTransform>
             <StackPanel>
                 <!-- 工具切换 -->
                 <Button x:Name="BtnPen" Style="{StaticResource ToolBtn}" Click="BtnPen_Click" ToolTip="画笔">
@@ -49,8 +55,14 @@
                 <Button x:Name="BtnText" Style="{StaticResource ToolBtn}" Click="BtnText_Click" ToolTip="文字输入">
                     <TextBlock Text="T" FontFamily="Segoe UI" FontSize="16" FontWeight="Bold"/>
                 </Button>
+                <Button x:Name="BtnOcr" Style="{StaticResource ToolBtn}" Click="BtnOcr_Click" ToolTip="框选区域 OCR（仅主讲屏显示结果）">
+                    <TextBlock Text="OCR" FontFamily="Segoe UI" FontSize="11" FontWeight="Bold"/>
+                </Button>
+                <Button x:Name="BtnPick" Style="{StaticResource ToolBtn}" Click="BtnPick_Click" ToolTip="屏幕取色">
+                    <TextBlock Text="&#x1F3A8;" FontFamily="Segoe UI Symbol" FontSize="15"/>
+                </Button>
 
-                <Border Height="1" Background="#55000000" Margin="4,4"/>
+                <Border Height="1" Background="{DynamicResource ToolSeparatorBrush}" Margin="4,4"/>
 
                 <!-- 颜色选择 -->
                 <StackPanel HorizontalAlignment="Center">
@@ -69,14 +81,14 @@
                 </StackPanel>
 
                 <!-- 粗细 -->
-                <TextBlock Text="粗细" FontSize="10" Foreground="#99000000"
+                <TextBlock Text="粗细" FontSize="10" Foreground="{DynamicResource ToolSubtleTextBrush}"
                            HorizontalAlignment="Center" Margin="0,4,0,0"/>
                 <Slider x:Name="SizeSlider" Minimum="1" Maximum="10" Value="3"
                         Width="36" Margin="2,2,2,0"
                         VerticalAlignment="Top" HorizontalAlignment="Center"
                         TickFrequency="1" IsSnapToTickEnabled="True"/>
 
-                <Border Height="1" Background="#55000000" Margin="4,6"/>
+                <Border Height="1" Background="{DynamicResource ToolSeparatorBrush}" Margin="4,6"/>
 
                 <!-- 操作 -->
                 <Button x:Name="BtnUndo" Style="{StaticResource ToolBtn}" Click="BtnUndo_Click" ToolTip="撤销 (Ctrl+Z)">
@@ -88,10 +100,10 @@
                 <Button x:Name="BtnExport" Style="{StaticResource ToolBtn}" Click="BtnExport_Click" ToolTip="导出当前屏幕+标注为PNG">
                     <TextBlock Text="&#x2913;" FontFamily="Segoe UI Symbol" FontSize="15"/>
                 </Button>
-                <Button x:Name="BtnRecord" Style="{StaticResource ToolBtn}" Click="BtnRecord_Click" ToolTip="录屏（Game Bar 或自设录屏程序）">
+                <Button x:Name="BtnRecord" Style="{StaticResource ToolBtn}" Click="BtnRecord_Click" ToolTip="录屏（推荐 OBS；也可 Win+G 使用 Game Bar）">
                     <TextBlock Text="&#x25CF;" FontFamily="Segoe UI Symbol" FontSize="14" Foreground="#EF4444"/>
                 </Button>
-                <Button x:Name="BtnPenetrate" Style="{StaticResource ToolBtn}" Click="BtnPenetrate_Click" ToolTip="点击穿透（操作下层应用）">
+                <Button x:Name="BtnPenetrate" Style="{StaticResource ToolBtn}" Click="BtnPenetrate_Click" ToolTip="点击穿透（操作下层应用；按 Alt+Z 或点悬浮球返回，标注保留）">
                     <TextBlock Text="&#x21C4;" FontFamily="Segoe UI Symbol" FontSize="15"/>
                 </Button>
                 <Button x:Name="BtnExit" Style="{StaticResource ToolBtn}" Click="BtnExit_Click" ToolTip="收起注释层">

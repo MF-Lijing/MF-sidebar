@@ -11,7 +11,8 @@ namespace MFSidebar.Drawing;
 /// <summary>
 /// 全屏标注画布控件。渲染所有标注并处理鼠标交互：
 ///  Pen/Line/Check/Cross/Wave/Arrow/Rect/Circle —— 按下定起点，拖动实时预览，松开定终点；
-///  Eraser—— 鼠标移动时擦除命中区域内的整条标注（与 HTML 版一致）。
+///  Eraser—— 鼠标移动时擦除命中区域内的整条标注（与 HTML 版一致）；
+///  OcrRegion—— 框选区域并通过 RegionRequested 请求 OCR；PickColor—— 点击取色。
 /// </summary>
 public class AnnotationCanvas : Control
 {
@@ -27,6 +28,14 @@ public class AnnotationCanvas : Control
     private Annotation? _current;
     private bool _isDrawing;
     private Point _dragStart;
+
+    /// <summary>OCR 框选完成，参数为画布坐标矩形。</summary>
+    public event Action<Rect>? RegionRequested;
+
+    /// <summary>取色工具点击，参数为画布坐标点。</summary>
+    public event Action<Point>? ColorPointRequested;
+
+    private Point _regionEnd;
 
     // 端点编辑态：标注完成后对 Arrow/Line/Wave 显示端点圆圈，点击圆圈拖动调整方向/长度。
     private ShapeAnnotation? _editing;
@@ -65,6 +74,16 @@ public class AnnotationCanvas : Control
             DrawAnnotation(dc, a);
         if (_current != null)
             DrawAnnotation(dc, _current);
+
+        if (Tool == AnnoTool.OcrRegion && _isDrawing)
+        {
+            var region = new Rect(_dragStart, _regionEnd);
+            var dashPen = new Pen(new SolidColorBrush(Colors.Cyan), 2)
+            {
+                DashStyle = DashStyles.Dash
+            };
+            dc.DrawRectangle(null, dashPen, region);
+        }
 
         // 绘制编辑态标注的端点圆圈
         if (_editing != null)
@@ -293,6 +312,22 @@ public class AnnotationCanvas : Control
             return;
         }
 
+        if (Tool == AnnoTool.OcrRegion)
+        {
+            _isDrawing = true;
+            _dragStart = p;
+            _regionEnd = p;
+            CaptureMouse();
+            Log($"OCR region start at {p}");
+            return;
+        }
+
+        if (Tool == AnnoTool.PickColor)
+        {
+            ColorPointRequested?.Invoke(p);
+            return;
+        }
+
         // 端点编辑态：若命中 _editing 的某个端点圆圈，进入端点拖动；否则点击空白取消编辑态。
         if (_editing != null)
         {
@@ -351,6 +386,13 @@ public class AnnotationCanvas : Control
         base.OnMouseMove(e);
         var pos = e.GetPosition(this);
 
+        if (Tool == AnnoTool.OcrRegion && _isDrawing)
+        {
+            _regionEnd = pos;
+            InvalidateVisual();
+            return;
+        }
+
         // 端点拖动：更新编辑标注的 Start 或 End
         if (_isDraggingEndpoint && _editing != null)
         {
@@ -388,6 +430,17 @@ public class AnnotationCanvas : Control
             _isDraggingEndpoint = false;
             ReleaseMouseCapture();
             InvalidateVisual();
+            return;
+        }
+
+        if (Tool == AnnoTool.OcrRegion)
+        {
+            _isDrawing = false;
+            ReleaseMouseCapture();
+            var region = new Rect(_dragStart, _regionEnd);
+            _current = null;
+            InvalidateVisual();
+            if (region.Width >= 8 && region.Height >= 8) RegionRequested?.Invoke(region);
             return;
         }
 
@@ -589,7 +642,7 @@ public class AnnotationCanvas : Control
     /// <summary>
     /// 将当前标注渲染为位图（仅标注层，透明背景，alpha=1 命中背景不可见）。
     /// width/height 为目标物理像素尺寸，dpi 为目标设备 DPI（默认 96）。
-    /// 画布坐标为覆盖层客户区坐标 == 主屏屏幕坐标（覆盖层位于虚拟屏幕原点）。
+    /// 画布坐标为覆盖层客户区 DIP；覆盖层按主讲显示器定位，渲染为物理像素时需按该显示器 DPI 与原点换算。
     /// </summary>
     public System.Drawing.Bitmap RenderToBitmap(int width, int height, double dpi = 96)
     {

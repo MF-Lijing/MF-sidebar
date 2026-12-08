@@ -3,6 +3,10 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using MFSidebar.Core.Capture;
+using MFSidebar.Core.Display;
+using MFSidebar.Core.Native;
+using MFSidebar.Core.Settings;
 using MFSidebar.Drawing;
 using MFSidebar.Native;
 
@@ -23,6 +27,28 @@ public partial class OverlayWindow : Window
     private bool _inDrawMode;
     private Point _textPos; // 文字工具点击位置（画布坐标）
 
+    public CaptureService? Capture { get; set; }
+    public OcrService? Ocr { get; set; }
+    public ColorPickerService? ColorPicker { get; set; }
+
+    public event Action<OcrResult, NativeBitmap?, int, int>? OcrCompleted;
+
+    private NativeBitmap? _lastBitmap;
+    private int _presenterIndex;
+    private (int Left, int Top, int Width, int Height) _presenterBounds;
+    private bool _hasPresenterBounds;
+    private double _physicalToDip = 1.0; // 物理像素 → DIP
+    private double _dipToPhysical = 1.0; // DIP → 物理像素
+
+    /// <summary>工具栏中无外部录屏程序时，请求宿主打开录屏程序配置。</summary>
+    public event Action? RecorderConfigRequested;
+
+    // 工具栏拖动（空白处左键按住移动，仅改 Toolbar 的 RenderTransform）
+    private bool _toolbarDragging;
+    private Point _toolbarDownPos;
+    private double _toolbarDownX;
+    private double _toolbarDownY;
+
     public OverlayWindow()
     {
         InitializeComponent();
@@ -34,8 +60,11 @@ public partial class OverlayWindow : Window
         };
 
         // 文字工具点击屏幕 → 显示输入框
+        // 若上一次文字尚未提交，先提交，避免点击别处时丢失输入。
         AnnoCanvas.TextPointRequested += pos =>
         {
+            if (TextInputBox.Visibility == Visibility.Visible)
+                CommitText();
             _textPos = pos;
             TextInputBox.Text = "";
             TextInputBox.Visibility = Visibility.Visible;
@@ -55,6 +84,9 @@ public partial class OverlayWindow : Window
             }
         };
 
+        AnnoCanvas.RegionRequested += rect => RunOcr(rect);
+        AnnoCanvas.ColorPointRequested += pos => RunPickColor(pos);
+
         SetTool(AnnoTool.Pen);
         AnnoCanvas.StrokeColor = Color.FromRgb(0xEF, 0x44, 0x44); // 默认红色
     }
@@ -64,16 +96,40 @@ public partial class OverlayWindow : Window
         base.OnSourceInitialized(e);
         _handle = new WindowInteropHelper(this).Handle;
 
-        // 覆盖整个虚拟桌面（多显示器拼接区域）。
-        Left = SystemParameters.VirtualScreenLeft;
-        Top = SystemParameters.VirtualScreenTop;
-        Width = SystemParameters.VirtualScreenWidth;
-        Height = SystemParameters.VirtualScreenHeight;
-
-        // 初始安全态：穿透。
+        ApplyPresenterMonitor();
         Win32.SetClickThrough(_handle, true);
         Toolbar.Visibility = Visibility.Collapsed;
-        Log($"OnSourceInitialized L={Left} T={Top} W={Width} H={Height} handle={_handle:X}");
+    }
+
+    /// <summary>按当前主讲显示器重新定位覆盖层，并刷新 DIP↔物理坐标换算缓存。</summary>
+    public void ApplyPresenterMonitor()
+    {
+        _presenterIndex = SettingsStore.GetInt("PresenterMonitorIndex") ?? MonitorRouter.PrimaryIndex();
+        var newBounds = MonitorRouter.GetBoundsPhysical(_presenterIndex);
+        if (_hasPresenterBounds && newBounds != _presenterBounds)
+        {
+            // 主讲显示器变化后，工具栏相对位置归零，避免留在屏外。
+            ToolbarTranslate.X = 0;
+            ToolbarTranslate.Y = 0;
+        }
+        _presenterBounds = newBounds;
+        _hasPresenterBounds = true;
+        _physicalToDip = DpiHelper.Scale(DpiHelper.GetDpi(_handle));
+        _dipToPhysical = 1.0 / _physicalToDip;
+
+        Left = _presenterBounds.Left * _physicalToDip;
+        Top = _presenterBounds.Top * _physicalToDip;
+        Width = _presenterBounds.Width * _physicalToDip;
+        Height = _presenterBounds.Height * _physicalToDip;
+        Log($"ApplyPresenterMonitor presenter={_presenterIndex} L={Left:F0} T={Top:F0} W={Width:F0} H={Height:F0} handle={_handle:X}");
+    }
+
+    /// <summary>画布 DIP 坐标 → 主讲显示器物理屏幕坐标（含显示器原点偏移）。</summary>
+    private (int X, int Y) ToPhysical(Point dip)
+    {
+        return (
+            (int)Math.Round(_presenterBounds.Left + dip.X * _dipToPhysical),
+            (int)Math.Round(_presenterBounds.Top + dip.Y * _dipToPhysical));
     }
 
     private void Window_MouseDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
@@ -84,6 +140,107 @@ public partial class OverlayWindow : Window
     private void Window_MouseMove(object sender, System.Windows.Input.MouseEventArgs e)
     {
         Log($"WINDOW MouseMove at {e.GetPosition(this)}");
+    }
+
+    // ---------- 工具栏主题与拖动 ----------
+
+    /// <summary>
+    /// 采样主讲屏工具栏附近的屏幕底色，切换深色/浅色玻璃面板与文字颜色。
+    /// 采样失败时回退为深色面板 + 浅色文字，保证任何背景下可读。
+    /// </summary>
+    private void ApplyToolbarTheme()
+    {
+        bool lightBackground = false;
+        try
+        {
+            var b = _presenterBounds;
+            int x = Math.Max(b.Left, b.Left + b.Width - 120);
+            int y = Math.Max(b.Top, b.Top + 20);
+            using var bmp = new System.Drawing.Bitmap(32, 32);
+            using (var g = System.Drawing.Graphics.FromImage(bmp))
+            {
+                g.CopyFromScreen(x, y, 0, 0, bmp.Size, System.Drawing.CopyPixelOperation.SourceCopy);
+            }
+            double sum = 0;
+            int count = 0;
+            for (int yy = 0; yy < bmp.Height; yy += 4)
+            {
+                for (int xx = 0; xx < bmp.Width; xx += 4)
+                {
+                    var c = bmp.GetPixel(xx, yy);
+                    sum += (0.299 * c.R + 0.587 * c.G + 0.114 * c.B) / 255.0;
+                    count++;
+                }
+            }
+            lightBackground = count > 0 && (sum / count) >= 0.55;
+        }
+        catch (Exception ex)
+        {
+            Log($"ApplyToolbarTheme sample failed: {ex.Message}");
+        }
+
+        var res = Application.Current.Resources;
+        if (lightBackground)
+        {
+            res["ToolTextBrush"] = new SolidColorBrush(Color.FromRgb(0x1F, 0x24, 0x2B));
+            res["ToolSubtleTextBrush"] = new SolidColorBrush(Color.FromArgb(0xAA, 0x1F, 0x24, 0x2B));
+            res["ToolPanelBrush"] = new SolidColorBrush(Color.FromArgb(0x99, 0xFF, 0xFF, 0xFF));
+            res["ToolBorderBrush"] = new SolidColorBrush(Color.FromArgb(0x66, 0x00, 0x00, 0x00));
+            res["ToolSeparatorBrush"] = new SolidColorBrush(Color.FromArgb(0x55, 0x00, 0x00, 0x00));
+        }
+        else
+        {
+            res["ToolTextBrush"] = new SolidColorBrush(Color.FromRgb(0xF5, 0xF7, 0xFA));
+            res["ToolSubtleTextBrush"] = new SolidColorBrush(Color.FromArgb(0xAA, 0xF5, 0xF7, 0xFA));
+            res["ToolPanelBrush"] = new SolidColorBrush(Color.FromArgb(0x99, 0x18, 0x1C, 0x24));
+            res["ToolBorderBrush"] = new SolidColorBrush(Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF));
+            res["ToolSeparatorBrush"] = new SolidColorBrush(Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF));
+        }
+        Log($"ApplyToolbarTheme lightBackground={lightBackground}");
+    }
+
+    private bool IsToolbarBlank(DependencyObject source)
+    {
+        DependencyObject? d = source;
+        while (d != null)
+        {
+            if (d is Button || d is Slider || d is TextBox)
+                return false;
+            if (ReferenceEquals(d, Toolbar))
+                return true;
+            d = VisualTreeHelper.GetParent(d);
+        }
+        return false;
+    }
+
+    private void Toolbar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (!IsToolbarBlank(e.OriginalSource as DependencyObject ?? Toolbar)) return;
+        _toolbarDragging = true;
+        _toolbarDownPos = e.GetPosition(this);
+        _toolbarDownX = ToolbarTranslate.X;
+        _toolbarDownY = ToolbarTranslate.Y;
+        Toolbar.CaptureMouse();
+        e.Handled = true;
+        Log("Toolbar drag start");
+    }
+
+    private void Toolbar_MouseMove(object sender, MouseEventArgs e)
+    {
+        if (!_toolbarDragging) return;
+        var pos = e.GetPosition(this);
+        ToolbarTranslate.X = _toolbarDownX + (pos.X - _toolbarDownPos.X);
+        ToolbarTranslate.Y = _toolbarDownY + (pos.Y - _toolbarDownPos.Y);
+        e.Handled = true;
+    }
+
+    private void Toolbar_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (!_toolbarDragging) return;
+        _toolbarDragging = false;
+        Toolbar.ReleaseMouseCapture();
+        e.Handled = true;
+        Log($"Toolbar drag end X={ToolbarTranslate.X:F0} Y={ToolbarTranslate.Y:F0}");
     }
 
     public IntPtr Handle => _handle;
@@ -102,7 +259,8 @@ public partial class OverlayWindow : Window
         _inDrawMode = true;
         Win32.SetClickThrough(_handle, false);
         Toolbar.Visibility = Visibility.Visible;
-        AnnoCanvas.Annotations.Clear();
+        ApplyToolbarTheme();
+        // 保留已有标注：穿透/收起后再次展开不清空，只有 BtnClear 才显式清空。
         AnnoCanvas.InvalidateVisual();
         Log($"EnterDrawMode handle={_handle:X} exstyle_after={Win32.GetWindowLong(_handle, Win32.GWL_EXSTYLE):X}");
 
@@ -130,6 +288,7 @@ public partial class OverlayWindow : Window
     public void EnterPenetrateMode()
     {
         _inDrawMode = false;
+        SetTool(AnnoTool.Pen);
         Toolbar.Visibility = Visibility.Collapsed;
         Win32.SetClickThrough(_handle, true);
         Log($"EnterPenetrateMode handle={_handle:X}");
@@ -168,6 +327,72 @@ public partial class OverlayWindow : Window
 
     private void BtnText_Click(object sender, RoutedEventArgs e)
         => SetTool(AnnoTool.Text);
+
+    private void BtnOcr_Click(object sender, RoutedEventArgs e) => SetTool(AnnoTool.OcrRegion);
+
+    private void BtnPick_Click(object sender, RoutedEventArgs e) => SetTool(AnnoTool.PickColor);
+
+    private void RunOcr(Rect dipRect)
+    {
+        SetTool(AnnoTool.Pen);
+        if (Capture == null || Ocr == null) return;
+
+        if (!MFSidebar.Core.Ocr.OcrInstaller.IsInstalled())
+        {
+            var answer = MessageBox.Show(this,
+                "OCR 识别模型尚未安装（约 12 MB，首次使用需联网下载）。\n是否现在下载并安装？",
+                "MF-sidebar OCR", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (answer != MessageBoxResult.Yes) return;
+            try
+            {
+                MFSidebar.Core.Ocr.OcrInstaller.EnsureInstalled();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, $"OCR 模型安装失败：{ex.Message}\n\n可手动下载 sniplite_ocr.zip，将其中 ocr 目录放到 MF-Sidebar.exe 所在目录。",
+                    "MF-sidebar OCR", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+        }
+
+        try
+        {
+            var (left, top) = ToPhysical(dipRect.TopLeft);
+            var (right, bottom) = ToPhysical(dipRect.BottomRight);
+            var screen = new SnpRect(left, top, right, bottom);
+
+            _lastBitmap?.Dispose();
+            _lastBitmap = Capture.Capture(screen);
+            var result = Ocr.Recognize(_lastBitmap);
+            Log($"OCR done: {result.Lines.Count} lines, {result.Text.Length} chars");
+            var (pinX, pinY) = ToPhysical(new Point(dipRect.Right, dipRect.Top));
+            OcrCompleted?.Invoke(result, _lastBitmap, pinX, pinY);
+        }
+        catch (Exception ex)
+        {
+            Log($"OCR failed: {ex.Message}");
+            MessageBox.Show(this, ex.Message, "MF-sidebar OCR", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private void RunPickColor(Point dipPoint)
+    {
+        SetTool(AnnoTool.Pen);
+        if (ColorPicker == null) return;
+        try
+        {
+            var (x, y) = ToPhysical(dipPoint);
+            int color = ColorPicker.Pick(x, y);
+            int r = color & 0xFF, g = (color >> 8) & 0xFF, b = (color >> 16) & 0xFF;
+            AnnoCanvas.StrokeColor = Color.FromRgb((byte)r, (byte)g, (byte)b);
+            MessageBox.Show(this, $"#{r:X2}{g:X2}{b:X2}\n已设为当前画笔颜色", "MF-sidebar 取色");
+        }
+        catch (Exception ex)
+        {
+            Log($"Pick color failed: {ex.Message}");
+            MessageBox.Show(this, ex.Message, "MF-sidebar 取色", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
 
     // ---------- 文字输入 ----------
 
@@ -233,9 +458,34 @@ public partial class OverlayWindow : Window
             }
             else
             {
-                // 无配置 → 调起 Windows 内置 Game Bar
-                System.Diagnostics.Process.Start("explorer.exe", "ms-gamebar:");
-                Log("Record: launched Game Bar (explorer ms-gamebar:)");
+                // 无配置：明确提示并让用户选择外部录屏程序或 Windows Game Bar。
+                var answer = MessageBox.Show(this,
+                    "未配置外部录屏程序。\n\n" +
+                    "推荐：选择 OBS 等录屏程序（点击“是”设置）。\n" +
+                    "也可使用 Windows Game Bar：按 Win+G 打开录屏面板（需在“设置 → 游戏 → Xbox Game Bar”启用）。\n\n" +
+                    "现在设置外部录屏程序？",
+                    "MF-sidebar 录屏", MessageBoxButton.YesNo, MessageBoxImage.Question);
+                if (answer == MessageBoxResult.Yes)
+                {
+                    RecorderConfigRequested?.Invoke();
+                    return;
+                }
+                try
+                {
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                    {
+                        FileName = "ms-gamebar:",
+                        UseShellExecute = true
+                    });
+                    Log("Record: launched Game Bar (ms-gamebar:)");
+                }
+                catch (Exception ex)
+                {
+                    Log($"Game Bar launch failed: {ex.Message}");
+                    MessageBox.Show(this,
+                        $"无法启动 Windows Game Bar：{ex.Message}\n请在“设置 → 游戏 → Xbox Game Bar”中启用，或右键悬浮球选择“设置录屏程序”。",
+                        "MF-sidebar 录屏", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
             }
         }
         catch (Exception ex)
@@ -289,6 +539,8 @@ public partial class OverlayWindow : Window
         BtnCircle.Background = tool == AnnoTool.Circle ? hi : Brushes.Transparent;
         BtnEraser.Background = tool == AnnoTool.Eraser ? hi : Brushes.Transparent;
         BtnText.Background = tool == AnnoTool.Text ? hi : Brushes.Transparent;
+        BtnOcr.Background = tool == AnnoTool.OcrRegion ? hi : Brushes.Transparent;
+        BtnPick.Background = tool == AnnoTool.PickColor ? hi : Brushes.Transparent;
     }
 
     private void Color_Click(object sender, RoutedEventArgs e)
@@ -315,26 +567,23 @@ public partial class OverlayWindow : Window
         => ExportSnapshot();
 
     /// <summary>
-    /// 导出当前屏幕快照 + 全部标注叠加 → PNG（SaveFileDialog 选择路径）。
-    /// 截屏区域为主屏（0,0 起，尺寸=覆盖层物理像素尺寸）。
-    /// 注意：跨多显示器布局（副屏负坐标）的精确叠加属后续迭代项。
+    /// 导出主讲显示器快照 + 全部标注叠加 → PNG（SaveFileDialog 选择路径）。
+    /// 截屏区域按 MonitorRouter 的物理边界定位，支持副屏负坐标的多显示器布局。
     /// </summary>
     public void ExportSnapshot()
     {
         try
         {
             var dpi = VisualTreeHelper.GetDpi(this);
-            double scale = dpi.DpiScaleX; // 物理像素 / DIP
-            int pw = (int)Math.Round(ActualWidth * scale);
-            int ph = (int)Math.Round(ActualHeight * scale);
+            var bounds = _presenterBounds;
 
-            using var snapshot = new System.Drawing.Bitmap(pw, ph);
+            using var snapshot = new System.Drawing.Bitmap(bounds.Width, bounds.Height);
             using (var g = System.Drawing.Graphics.FromImage(snapshot))
             {
-                g.CopyFromScreen(0, 0, 0, 0,
-                    new System.Drawing.Size(pw, ph),
+                g.CopyFromScreen(bounds.Left, bounds.Top, 0, 0,
+                    new System.Drawing.Size(bounds.Width, bounds.Height),
                     System.Drawing.CopyPixelOperation.SourceCopy);
-                using var overlay = AnnoCanvas.RenderToBitmap(pw, ph, dpi.PixelsPerInchX);
+                using var overlay = AnnoCanvas.RenderToBitmap(bounds.Width, bounds.Height, dpi.PixelsPerInchX);
                 g.DrawImage(overlay, 0, 0);
             }
 
@@ -350,7 +599,7 @@ public partial class OverlayWindow : Window
             {
                 Filter = "PNG 图片 (*.png)|*.png",
                 FileName = $"MF-annotation_{DateTime.Now:yyyyMMdd_HHmmss}.png",
-                Title = "导出屏幕标注快照"
+                Title = "导出主讲屏标注快照"
             };
             if (dlg.ShowDialog(this) == true)
             {

@@ -1,0 +1,5 @@
+build/
+ocr/
+*.obj
+*.res
+*.pdb
