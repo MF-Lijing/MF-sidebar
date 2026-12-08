@@ -27,6 +27,7 @@ public partial class App : Application
         _overlay = new OverlayWindow();
         _overlay.ExitRequested += ToggleOverlay;
         _overlay.OcrCompleted += ShowOcrPanel;
+        _overlay.RecorderConfigRequested += ConfigureRecorder;
 
         _ball = new BallWindow();
         _ball.ToggleRequested += ToggleOverlay;

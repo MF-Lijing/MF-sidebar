@@ -7,6 +7,7 @@
     <Border x:Name="Ball"
             Width="44" Height="44" CornerRadius="22"
             Background="#2E7CF6" Cursor="Hand"
+            ToolTip="单击展开/收起标注层（Alt+Z）；按住拖动；右键更多设置"
             MouseLeftButtonDown="Ball_MouseLeftButtonDown"
             MouseMove="Ball_MouseMove"
             MouseLeftButtonUp="Ball_MouseLeftButtonUp">
@@ -20,14 +21,14 @@
         </Grid>
         <Border.ContextMenu>
             <ContextMenu>
-                <MenuItem Header="收起 / 展开" Click="ToggleMenuItem_Click"/>
+                <MenuItem Header="展开 / 收起标注层 (Alt+Z)" Click="ToggleMenuItem_Click"/>
                 <MenuItem x:Name="AutoStartMenuItem" Header="开机自启" IsCheckable="True"
                           Checked="AutoStartMenuItem_Checked" Unchecked="AutoStartMenuItem_Unchecked"/>
                 <MenuItem Header="设置录屏程序…" Click="RecorderConfigMenuItem_Click"/>
                 <MenuItem x:Name="PresenterMenu" Header="主讲显示器（仅演讲者可见）"/>
                 <Separator/>
                 <MenuItem Header="操作提示：" IsEnabled="False" Foreground="#666666"/>
-                <MenuItem Header="&#x21C4; 点 ⇄ 开启穿透，再点 ⇄ 切回继续画" IsEnabled="False" Foreground="#666666"/>
+                <MenuItem Header="&#x21C4; 点 ⇄ 开启穿透；再点悬浮球或 Alt+Z 返回，标注保留" IsEnabled="False" Foreground="#666666"/>
                 <MenuItem Header="Ctrl+Z  删除最后一个标注" IsEnabled="False" Foreground="#666666"/>
                 <MenuItem Header="Alt+Z  任何应用里都能唤出，无需回桌面点球" IsEnabled="False" Foreground="#666666"/>
                 <Separator/>

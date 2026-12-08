@@ -36,8 +36,18 @@ public partial class OverlayWindow : Window
     private NativeBitmap? _lastBitmap;
     private int _presenterIndex;
     private (int Left, int Top, int Width, int Height) _presenterBounds;
+    private bool _hasPresenterBounds;
     private double _physicalToDip = 1.0; // 物理像素 → DIP
     private double _dipToPhysical = 1.0; // DIP → 物理像素
+
+    /// <summary>工具栏中无外部录屏程序时，请求宿主打开录屏程序配置。</summary>
+    public event Action? RecorderConfigRequested;
+
+    // 工具栏拖动（空白处左键按住移动，仅改 Toolbar 的 RenderTransform）
+    private bool _toolbarDragging;
+    private Point _toolbarDownPos;
+    private double _toolbarDownX;
+    private double _toolbarDownY;
 
     public OverlayWindow()
     {
@@ -50,8 +60,11 @@ public partial class OverlayWindow : Window
         };
 
         // 文字工具点击屏幕 → 显示输入框
+        // 若上一次文字尚未提交，先提交，避免点击别处时丢失输入。
         AnnoCanvas.TextPointRequested += pos =>
         {
+            if (TextInputBox.Visibility == Visibility.Visible)
+                CommitText();
             _textPos = pos;
             TextInputBox.Text = "";
             TextInputBox.Visibility = Visibility.Visible;
@@ -92,7 +105,15 @@ public partial class OverlayWindow : Window
     public void ApplyPresenterMonitor()
     {
         _presenterIndex = SettingsStore.GetInt("PresenterMonitorIndex") ?? MonitorRouter.PrimaryIndex();
-        _presenterBounds = MonitorRouter.GetBoundsPhysical(_presenterIndex);
+        var newBounds = MonitorRouter.GetBoundsPhysical(_presenterIndex);
+        if (_hasPresenterBounds && newBounds != _presenterBounds)
+        {
+            // 主讲显示器变化后，工具栏相对位置归零，避免留在屏外。
+            ToolbarTranslate.X = 0;
+            ToolbarTranslate.Y = 0;
+        }
+        _presenterBounds = newBounds;
+        _hasPresenterBounds = true;
         _physicalToDip = DpiHelper.Scale(DpiHelper.GetDpi(_handle));
         _dipToPhysical = 1.0 / _physicalToDip;
 
@@ -121,6 +142,107 @@ public partial class OverlayWindow : Window
         Log($"WINDOW MouseMove at {e.GetPosition(this)}");
     }
 
+    // ---------- 工具栏主题与拖动 ----------
+
+    /// <summary>
+    /// 采样主讲屏工具栏附近的屏幕底色，切换深色/浅色玻璃面板与文字颜色。
+    /// 采样失败时回退为深色面板 + 浅色文字，保证任何背景下可读。
+    /// </summary>
+    private void ApplyToolbarTheme()
+    {
+        bool lightBackground = false;
+        try
+        {
+            var b = _presenterBounds;
+            int x = Math.Max(b.Left, b.Left + b.Width - 120);
+            int y = Math.Max(b.Top, b.Top + 20);
+            using var bmp = new System.Drawing.Bitmap(32, 32);
+            using (var g = System.Drawing.Graphics.FromImage(bmp))
+            {
+                g.CopyFromScreen(x, y, 0, 0, bmp.Size, System.Drawing.CopyPixelOperation.SourceCopy);
+            }
+            double sum = 0;
+            int count = 0;
+            for (int yy = 0; yy < bmp.Height; yy += 4)
+            {
+                for (int xx = 0; xx < bmp.Width; xx += 4)
+                {
+                    var c = bmp.GetPixel(xx, yy);
+                    sum += (0.299 * c.R + 0.587 * c.G + 0.114 * c.B) / 255.0;
+                    count++;
+                }
+            }
+            lightBackground = count > 0 && (sum / count) >= 0.55;
+        }
+        catch (Exception ex)
+        {
+            Log($"ApplyToolbarTheme sample failed: {ex.Message}");
+        }
+
+        var res = Application.Current.Resources;
+        if (lightBackground)
+        {
+            res["ToolTextBrush"] = new SolidColorBrush(Color.FromRgb(0x1F, 0x24, 0x2B));
+            res["ToolSubtleTextBrush"] = new SolidColorBrush(Color.FromArgb(0xAA, 0x1F, 0x24, 0x2B));
+            res["ToolPanelBrush"] = new SolidColorBrush(Color.FromArgb(0xE6, 0xFF, 0xFF, 0xFF));
+            res["ToolBorderBrush"] = new SolidColorBrush(Color.FromArgb(0x66, 0x00, 0x00, 0x00));
+            res["ToolSeparatorBrush"] = new SolidColorBrush(Color.FromArgb(0x55, 0x00, 0x00, 0x00));
+        }
+        else
+        {
+            res["ToolTextBrush"] = new SolidColorBrush(Color.FromRgb(0xF5, 0xF7, 0xFA));
+            res["ToolSubtleTextBrush"] = new SolidColorBrush(Color.FromArgb(0xAA, 0xF5, 0xF7, 0xFA));
+            res["ToolPanelBrush"] = new SolidColorBrush(Color.FromArgb(0xE6, 0x18, 0x1C, 0x24));
+            res["ToolBorderBrush"] = new SolidColorBrush(Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF));
+            res["ToolSeparatorBrush"] = new SolidColorBrush(Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF));
+        }
+        Log($"ApplyToolbarTheme lightBackground={lightBackground}");
+    }
+
+    private bool IsToolbarBlank(DependencyObject source)
+    {
+        DependencyObject? d = source;
+        while (d != null)
+        {
+            if (d is Button || d is Slider || d is TextBox)
+                return false;
+            if (ReferenceEquals(d, Toolbar))
+                return true;
+            d = VisualTreeHelper.GetParent(d);
+        }
+        return false;
+    }
+
+    private void Toolbar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (!IsToolbarBlank(e.OriginalSource as DependencyObject ?? Toolbar)) return;
+        _toolbarDragging = true;
+        _toolbarDownPos = e.GetPosition(this);
+        _toolbarDownX = ToolbarTranslate.X;
+        _toolbarDownY = ToolbarTranslate.Y;
+        Toolbar.CaptureMouse();
+        e.Handled = true;
+        Log("Toolbar drag start");
+    }
+
+    private void Toolbar_MouseMove(object sender, MouseEventArgs e)
+    {
+        if (!_toolbarDragging) return;
+        var pos = e.GetPosition(this);
+        ToolbarTranslate.X = _toolbarDownX + (pos.X - _toolbarDownPos.X);
+        ToolbarTranslate.Y = _toolbarDownY + (pos.Y - _toolbarDownPos.Y);
+        e.Handled = true;
+    }
+
+    private void Toolbar_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (!_toolbarDragging) return;
+        _toolbarDragging = false;
+        Toolbar.ReleaseMouseCapture();
+        e.Handled = true;
+        Log($"Toolbar drag end X={ToolbarTranslate.X:F0} Y={ToolbarTranslate.Y:F0}");
+    }
+
     public IntPtr Handle => _handle;
 
     private static readonly string DiagLog = @"C:\Users\Administrator\AppData\Local\Temp\opencode\mfs_log.txt";
@@ -137,7 +259,8 @@ public partial class OverlayWindow : Window
         _inDrawMode = true;
         Win32.SetClickThrough(_handle, false);
         Toolbar.Visibility = Visibility.Visible;
-        AnnoCanvas.Annotations.Clear();
+        ApplyToolbarTheme();
+        // 保留已有标注：穿透/收起后再次展开不清空，只有 BtnClear 才显式清空。
         AnnoCanvas.InvalidateVisual();
         Log($"EnterDrawMode handle={_handle:X} exstyle_after={Win32.GetWindowLong(_handle, Win32.GWL_EXSTYLE):X}");
 
@@ -213,6 +336,24 @@ public partial class OverlayWindow : Window
     {
         SetTool(AnnoTool.Pen);
         if (Capture == null || Ocr == null) return;
+
+        if (!MFSidebar.Core.Ocr.OcrInstaller.IsInstalled())
+        {
+            var answer = MessageBox.Show(this,
+                "OCR 识别模型尚未安装（约 12 MB，首次使用需联网下载）。\n是否现在下载并安装？",
+                "MF-sidebar OCR", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (answer != MessageBoxResult.Yes) return;
+            try
+            {
+                MFSidebar.Core.Ocr.OcrInstaller.EnsureInstalled();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, $"OCR 模型安装失败：{ex.Message}\n\n可手动下载 sniplite_ocr.zip，将其中 ocr 目录放到 MF-Sidebar.exe 所在目录。",
+                    "MF-sidebar OCR", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+        }
 
         try
         {
@@ -317,9 +458,34 @@ public partial class OverlayWindow : Window
             }
             else
             {
-                // 无配置 → 调起 Windows 内置 Game Bar
-                System.Diagnostics.Process.Start("explorer.exe", "ms-gamebar:");
-                Log("Record: launched Game Bar (explorer ms-gamebar:)");
+                // 无配置：明确提示并让用户选择外部录屏程序或 Windows Game Bar。
+                var answer = MessageBox.Show(this,
+                    "未配置外部录屏程序。\n\n" +
+                    "推荐：选择 OBS 等录屏程序（点击“是”设置）。\n" +
+                    "也可使用 Windows Game Bar：按 Win+G 打开录屏面板（需在“设置 → 游戏 → Xbox Game Bar”启用）。\n\n" +
+                    "现在设置外部录屏程序？",
+                    "MF-sidebar 录屏", MessageBoxButton.YesNo, MessageBoxImage.Question);
+                if (answer == MessageBoxResult.Yes)
+                {
+                    RecorderConfigRequested?.Invoke();
+                    return;
+                }
+                try
+                {
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                    {
+                        FileName = "ms-gamebar:",
+                        UseShellExecute = true
+                    });
+                    Log("Record: launched Game Bar (ms-gamebar:)");
+                }
+                catch (Exception ex)
+                {
+                    Log($"Game Bar launch failed: {ex.Message}");
+                    MessageBox.Show(this,
+                        $"无法启动 Windows Game Bar：{ex.Message}\n请在“设置 → 游戏 → Xbox Game Bar”中启用，或右键悬浮球选择“设置录屏程序”。",
+                        "MF-sidebar 录屏", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
             }
         }
         catch (Exception ex)
