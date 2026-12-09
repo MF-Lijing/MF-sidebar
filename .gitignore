@@ -17,3 +17,10 @@ MF-Sidebar.exe
 
 # Worktrees
 .worktrees/
+
+# Portable runtime state (all live next to MF-Sidebar.exe, travel with the USB drive)
+llm.json
+lecture.json
+sessions/
+mfs_log.txt
+cue-cards.md

@@ -5,9 +5,11 @@ using Microsoft.Win32;
 using MFSidebar.Core.Capture;
 using MFSidebar.Core.Display;
 using MFSidebar.Core.Documents;
+using MFSidebar.Core.Llm;
 using MFSidebar.Core.Native;
 using MFSidebar.Core.Settings;
 using MFSidebar.Documents;
+using MFSidebar.Llm;
 using MFSidebar.Windows;
 
 namespace MFSidebar;
@@ -23,6 +25,8 @@ public partial class App : Application
     private PinService? _pinService;
     private SessionController? _sessionController;
     private SessionPanel? _sessionPanel;
+    private LlmController? _llmController;
+    private LlmPanel? _llmPanel;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -35,6 +39,7 @@ public partial class App : Application
         _overlay.RecorderConfigRequested += ConfigureRecorder;
 
         _sessionController = new SessionController(_overlay);
+        _llmController = new LlmController(_sessionController, _overlay);
 
         _ball = new BallWindow();
         _ball.ToggleRequested += ToggleOverlay;
@@ -48,6 +53,15 @@ public partial class App : Application
         _ball.SessionExportRequested += ExportSession;
         _ball.SessionResumeRequested += ResumeSession;
         _ball.SessionEndRequested += EndSession;
+        _ball.LlmPanelRequested += () => ShowLlmPanel();
+        _ball.LlmSemanticRequested += () =>
+        {
+            ShowLlmPanel();
+            _llmPanel?.RunSemantic();
+        };
+        _ball.LlmClearRequested += () => ShowLlmPanel(_llmController?.ClearGenerated());
+        _ball.LlmSettingsRequested += () =>
+            ShowLlmPanel("请在上方填写 LLM 配置（服务地址 / 模型 / 密钥），点「保存配置」。密钥也可用环境变量 MF_LLM_API_KEY，绝不写回文件。");
 
         InitNative();
 
@@ -288,5 +302,31 @@ public partial class App : Application
     {
         try { _ball?.SetRecentSessions(_sessionController?.Recent() ?? new List<SessionSummary>()); }
         catch { }
+    }
+
+    // ---------- AI 批注（Phase 3）----------
+
+    /// <summary>AI 面板仿 ShowSessionPanel：同一主讲屏定位，已存在则复用并刷新状态。</summary>
+    private void ShowLlmPanel(string? message = null)
+    {
+        if (_llmController == null) return;
+        if (_llmPanel is { IsVisible: true })
+        {
+            _llmPanel.RefreshStatus();
+            if (message != null) _llmPanel.SetStatus(message);
+            _llmPanel.Activate();
+            return;
+        }
+        var panel = new LlmPanel(_llmController);
+        panel.Closed += (_, _) => _llmPanel = null;
+        int index = SettingsStore.GetInt("PresenterMonitorIndex") ?? MonitorRouter.PrimaryIndex();
+        var bounds = MonitorRouter.GetBoundsPhysical(index);
+        double scale = DpiHelper.Scale(DpiHelper.GetDpi(new WindowInteropHelper(_overlay).EnsureHandle()));
+        panel.Left = (bounds.Left + 60) * scale;
+        panel.Top = (bounds.Top + 60) * scale;
+        _llmPanel = panel;
+        panel.Show();
+        if (message != null) panel.SetStatus(message);
+        panel.Activate();
     }
 }

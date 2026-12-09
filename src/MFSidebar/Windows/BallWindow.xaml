@@ -39,6 +39,12 @@
                     <Separator/>
                     <MenuItem Header="结束会话" Click="SessionEnd_Click"/>
                 </MenuItem>
+                <MenuItem x:Name="LlmMenu" Header="AI 批注（LLM）">
+                    <MenuItem Header="打开 AI 面板…" Click="LlmPanel_Click"/>
+                    <MenuItem Header="生成语义摘要" Click="LlmSemantic_Click"/>
+                    <MenuItem Header="清除 AI 层标注" Click="LlmClear_Click"/>
+                    <MenuItem Header="LLM 设置…" Click="LlmSettings_Click"/>
+                </MenuItem>
                 <Separator/>
                 <MenuItem Header="操作提示：" IsEnabled="False" Foreground="#666666"/>
                 <MenuItem Header="&#x21C4; 点 ⇄ 开启穿透；再点悬浮球或 Alt+Z 返回，标注保留" IsEnabled="False" Foreground="#666666"/>

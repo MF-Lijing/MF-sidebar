@@ -38,6 +38,12 @@ public partial class BallWindow : Window
     public event Action<string>? SessionResumeRequested;
     public event Action? SessionEndRequested;
 
+    // ---------- AI 批注（Phase 3）事件 ----------
+    public event Action? LlmPanelRequested;
+    public event Action? LlmSemanticRequested;
+    public event Action? LlmClearRequested;
+    public event Action? LlmSettingsRequested;
+
     private const int HOTKEY_ID = 1;
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string RunValueName = "MF-Sidebar";
@@ -205,6 +211,18 @@ public partial class BallWindow : Window
 
     private void SessionEnd_Click(object sender, RoutedEventArgs e)
         => SessionEndRequested?.Invoke();
+
+    private void LlmPanel_Click(object sender, RoutedEventArgs e)
+        => LlmPanelRequested?.Invoke();
+
+    private void LlmSemantic_Click(object sender, RoutedEventArgs e)
+        => LlmSemanticRequested?.Invoke();
+
+    private void LlmClear_Click(object sender, RoutedEventArgs e)
+        => LlmClearRequested?.Invoke();
+
+    private void LlmSettings_Click(object sender, RoutedEventArgs e)
+        => LlmSettingsRequested?.Invoke();
 
     /// <summary>用最近会话列表填充「最近会话」子菜单（App 在开始/结束/切页后调用）。</summary>
     public void SetRecentSessions(IReadOnlyList<SessionSummary> items)
