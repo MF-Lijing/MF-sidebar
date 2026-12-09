@@ -5,10 +5,12 @@ using Microsoft.Win32;
 using MFSidebar.Core.Capture;
 using MFSidebar.Core.Display;
 using MFSidebar.Core.Documents;
+using MFSidebar.Core.Lecture;
 using MFSidebar.Core.Llm;
 using MFSidebar.Core.Native;
 using MFSidebar.Core.Settings;
 using MFSidebar.Documents;
+using MFSidebar.Lecture;
 using MFSidebar.Llm;
 using MFSidebar.Windows;
 
@@ -27,6 +29,8 @@ public partial class App : Application
     private SessionPanel? _sessionPanel;
     private LlmController? _llmController;
     private LlmPanel? _llmPanel;
+    private LectureController? _lectureController;
+    private LecturePanel? _lecturePanel;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -40,6 +44,7 @@ public partial class App : Application
 
         _sessionController = new SessionController(_overlay);
         _llmController = new LlmController(_sessionController, _overlay);
+        _lectureController = new LectureController(_sessionController, _llmController, _overlay);
 
         _ball = new BallWindow();
         _ball.ToggleRequested += ToggleOverlay;
@@ -62,6 +67,24 @@ public partial class App : Application
         _ball.LlmClearRequested += () => ShowLlmPanel(_llmController?.ClearGenerated());
         _ball.LlmSettingsRequested += () =>
             ShowLlmPanel("请在上方填写 LLM 配置（服务地址 / 模型 / 密钥），点「保存配置」。密钥也可用环境变量 MF_LLM_API_KEY，绝不写回文件。");
+        _ball.LecturePanelRequested += () => ShowLecturePanel();
+        _ball.LectureStartRequested += () => _lectureController?.StartTimer();
+        _ball.LecturePauseRequested += () => _lectureController?.PauseTimer();
+        _ball.LectureResetRequested += () => _lectureController?.ResetTimer();
+        _ball.LectureSpotlightRequested += on =>
+        {
+            _lectureController?.SetSpotlight(on);
+            _lecturePanel?.SyncToggles();
+        };
+        _ball.LectureLaserRequested += on =>
+        {
+            _lectureController?.SetLaser(on);
+            _lecturePanel?.SyncToggles();
+        };
+        _ball.LectureKeyPointsRequested += () =>
+            ShowLecturePanel("点「生成讲解要点」即可基于本页标注/备注生成口述要点（需先在 AI 面板配置 LLM）。");
+        _ball.LectureConfigDirRequested += () =>
+            ShowLecturePanel("点「配置讲义目录…」选择存放 HTML/PPT/PDF 的文件夹；工具只列清单、交系统程序打开，不解析内容。");
 
         InitNative();
 
@@ -110,6 +133,7 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        try { _lectureController?.StopTimer(); } catch { }
         try { _sessionController?.Shutdown(); } catch { }
         NativeBootstrap.Shutdown();
         base.OnExit(e);
@@ -325,6 +349,31 @@ public partial class App : Application
         panel.Left = (bounds.Left + 60) * scale;
         panel.Top = (bounds.Top + 60) * scale;
         _llmPanel = panel;
+        panel.Show();
+        if (message != null) panel.SetStatus(message);
+        panel.Activate();
+    }
+
+    // ---------- 讲课增强（Phase 4）----------
+
+    /// <summary>讲课面板仿 ShowLlmPanel：同一主讲屏定位，已存在则复用并刷新。</summary>
+    private void ShowLecturePanel(string? message = null)
+    {
+        if (_lectureController == null) return;
+        if (_lecturePanel is { IsVisible: true })
+        {
+            _lecturePanel.Refresh(message);
+            _lecturePanel.Activate();
+            return;
+        }
+        var panel = new LecturePanel(_lectureController);
+        panel.Closed += (_, _) => _lecturePanel = null;
+        int index = SettingsStore.GetInt("PresenterMonitorIndex") ?? MonitorRouter.PrimaryIndex();
+        var bounds = MonitorRouter.GetBoundsPhysical(index);
+        double scale = DpiHelper.Scale(DpiHelper.GetDpi(new WindowInteropHelper(_overlay).EnsureHandle()));
+        panel.Left = (bounds.Left + 80) * scale;
+        panel.Top = (bounds.Top + 80) * scale;
+        _lecturePanel = panel;
         panel.Show();
         if (message != null) panel.SetStatus(message);
         panel.Activate();

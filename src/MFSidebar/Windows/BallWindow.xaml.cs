@@ -44,6 +44,16 @@ public partial class BallWindow : Window
     public event Action? LlmClearRequested;
     public event Action? LlmSettingsRequested;
 
+    // ---------- 讲课增强（Phase 4）事件：bool 参数携带聚光灯/激光笔开关态 ----------
+    public event Action? LecturePanelRequested;
+    public event Action? LectureStartRequested;
+    public event Action? LecturePauseRequested;
+    public event Action? LectureResetRequested;
+    public event Action<bool>? LectureSpotlightRequested;
+    public event Action<bool>? LectureLaserRequested;
+    public event Action? LectureKeyPointsRequested;
+    public event Action? LectureConfigDirRequested;
+
     private const int HOTKEY_ID = 1;
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string RunValueName = "MF-Sidebar";
@@ -223,6 +233,31 @@ public partial class BallWindow : Window
 
     private void LlmSettings_Click(object sender, RoutedEventArgs e)
         => LlmSettingsRequested?.Invoke();
+
+    // ---------- 讲课增强（Phase 4）菜单处理器 ----------
+    private void LecturePanel_Click(object sender, RoutedEventArgs e)
+        => LecturePanelRequested?.Invoke();
+
+    private void LectureStart_Click(object sender, RoutedEventArgs e)
+        => LectureStartRequested?.Invoke();
+
+    private void LecturePause_Click(object sender, RoutedEventArgs e)
+        => LecturePauseRequested?.Invoke();
+
+    private void LectureReset_Click(object sender, RoutedEventArgs e)
+        => LectureResetRequested?.Invoke();
+
+    private void LectureSpotlight_Click(object sender, RoutedEventArgs e)
+        => LectureSpotlightRequested?.Invoke(LectureSpotlightItem.IsChecked);
+
+    private void LectureLaser_Click(object sender, RoutedEventArgs e)
+        => LectureLaserRequested?.Invoke(LectureLaserItem.IsChecked);
+
+    private void LectureKeyPoints_Click(object sender, RoutedEventArgs e)
+        => LectureKeyPointsRequested?.Invoke();
+
+    private void LectureConfigDir_Click(object sender, RoutedEventArgs e)
+        => LectureConfigDirRequested?.Invoke();
 
     /// <summary>用最近会话列表填充「最近会话」子菜单（App 在开始/结束/切页后调用）。</summary>
     public void SetRecentSessions(IReadOnlyList<SessionSummary> items)

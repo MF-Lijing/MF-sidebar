@@ -25,6 +25,25 @@ public class AnnotationCanvas : Control
     /// <summary>橡皮擦命中半径（像素）。</summary>
     public double EraseRadius { get; set; } = 16;
 
+    // ---------- Phase 4 讲课增强：聚光灯 / 激光笔（additive；全关闭时 OnRender 逐字一致）----------
+    /// <summary>是否显示聚光灯暗罩（挖空圆形高亮当前位置）。默认关。</summary>
+    public bool SpotlightEnabled { get; set; }
+
+    /// <summary>是否显示激光笔红点。默认关。</summary>
+    public bool LaserEnabled { get; set; }
+
+    /// <summary>聚光灯高亮半径（DIP）。</summary>
+    public double SpotlightRadius { get; set; } = 160;
+
+    /// <summary>暗罩不透明度（0..1）。</summary>
+    public double DimOpacity { get; set; } = 0.55;
+
+    /// <summary>激光笔红点直径（DIP）。</summary>
+    public double LaserPointSize { get; set; } = 6;
+
+    /// <summary>聚光灯/激光笔中心（画布 DIP 坐标，由 OverlayWindow 鼠标移动更新）。</summary>
+    public Point SpotlightCenter { get; set; } = new Point(0, 0);
+
     private Annotation? _current;
     private bool _isDrawing;
     private Point _dragStart;
@@ -97,6 +116,27 @@ public class AnnotationCanvas : Control
             var epPen = new Pen(new SolidColorBrush(_editing.Color), 2);
             dc.DrawEllipse(epBrush, epPen, _editing.Start, 6, 6);
             dc.DrawEllipse(epBrush, epPen, _editing.End, 6, 6);
+        }
+
+        // ---------- Phase 4 聚光灯 / 激光笔（仅在开关打开时绘制；关闭时上方逐字不变）----------
+        // 注意：导出走 RenderToBitmap(rtb.Render(this))，因此 ExportSnapshot 会在渲染前临时关闭这两个开关，
+        // 避免暗罩/红点被烤进导出的 PNG；此处只负责画屏幕上看得见的讲课辅助视觉。
+        if (SpotlightEnabled)
+        {
+            byte alpha = (byte)(Math.Max(0, Math.Min(1, DimOpacity)) * 255);
+            var dim = new SolidColorBrush(Color.FromArgb(alpha, 0, 0, 0));
+            dim.Freeze();
+            var full = new RectangleGeometry(new Rect(0, 0, RenderSize.Width, RenderSize.Height));
+            var hole = new EllipseGeometry(SpotlightCenter, SpotlightRadius, SpotlightRadius);
+            var ring = new CombinedGeometry(GeometryCombineMode.Exclude, full, hole);
+            dc.DrawGeometry(dim, null, ring);
+        }
+        if (LaserEnabled)
+        {
+            var red = new SolidColorBrush(Color.FromRgb(0xEF, 0x44, 0x44));
+            red.Freeze();
+            double r = Math.Max(1, LaserPointSize / 2);
+            dc.DrawEllipse(red, null, SpotlightCenter, r, r);
         }
     }
 

@@ -45,6 +45,18 @@
                     <MenuItem Header="清除 AI 层标注" Click="LlmClear_Click"/>
                     <MenuItem Header="LLM 设置…" Click="LlmSettings_Click"/>
                 </MenuItem>
+                <MenuItem x:Name="LectureMenu" Header="讲课增强（提示卡/计时/聚光灯）">
+                    <MenuItem Header="打开讲课面板…" Click="LecturePanel_Click"/>
+                    <MenuItem Header="开始计时" Click="LectureStart_Click"/>
+                    <MenuItem Header="暂停计时" Click="LecturePause_Click"/>
+                    <MenuItem Header="重置计时" Click="LectureReset_Click"/>
+                    <Separator/>
+                    <MenuItem x:Name="LectureSpotlightItem" Header="聚光灯（鼠标高亮）" IsCheckable="True" Click="LectureSpotlight_Click"/>
+                    <MenuItem x:Name="LectureLaserItem" Header="激光笔红点" IsCheckable="True" Click="LectureLaser_Click"/>
+                    <Separator/>
+                    <MenuItem Header="生成讲解要点…" Click="LectureKeyPoints_Click"/>
+                    <MenuItem Header="设置讲义目录…" Click="LectureConfigDir_Click"/>
+                </MenuItem>
                 <Separator/>
                 <MenuItem Header="操作提示：" IsEnabled="False" Foreground="#666666"/>
                 <MenuItem Header="&#x21C4; 点 ⇄ 开启穿透；再点悬浮球或 Alt+Z 返回，标注保留" IsEnabled="False" Foreground="#666666"/>

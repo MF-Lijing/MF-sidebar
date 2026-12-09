@@ -153,6 +153,12 @@ public partial class OverlayWindow : Window
 
     private void Window_MouseMove(object sender, System.Windows.Input.MouseEventArgs e)
     {
+        // Phase 4：聚光灯/激光笔跟随鼠标；未开启时不重绘，保持原有行为零回归。
+        if (AnnoCanvas.SpotlightEnabled || AnnoCanvas.LaserEnabled)
+        {
+            AnnoCanvas.SpotlightCenter = e.GetPosition(AnnoCanvas);
+            AnnoCanvas.InvalidateVisual();
+        }
         Log($"WINDOW MouseMove at {e.GetPosition(this)}");
     }
 
@@ -659,6 +665,12 @@ public partial class OverlayWindow : Window
     /// </summary>
     public void ExportSnapshot()
     {
+        // Phase 4：导出前临时关闭聚光灯/激光笔，避免暗罩/红点被 rtb.Render(this) 烤进 PNG；
+        // finally 中恢复，屏幕上的讲课辅助视觉不受影响。
+        bool savedSpotlight = AnnoCanvas.SpotlightEnabled;
+        bool savedLaser = AnnoCanvas.LaserEnabled;
+        AnnoCanvas.SpotlightEnabled = false;
+        AnnoCanvas.LaserEnabled = false;
         try
         {
             var dpi = VisualTreeHelper.GetDpi(this);
@@ -699,6 +711,12 @@ public partial class OverlayWindow : Window
             Log($"Export failed: {ex.Message}");
             MessageBox.Show(this, $"导出失败：{ex.Message}", "MF-sidebar",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        finally
+        {
+            AnnoCanvas.SpotlightEnabled = savedSpotlight;
+            AnnoCanvas.LaserEnabled = savedLaser;
+            AnnoCanvas.InvalidateVisual();
         }
     }
 
