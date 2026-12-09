@@ -87,7 +87,8 @@ public static class SessionExporter
         sb.AppendLine($"- 文档：`{s.SourcePath ?? "（临时会话，无源文件）"}`");
         sb.AppendLine($"- 会话 ID：`{s.DocId}`");
         sb.AppendLine($"- 页数：{s.Pages.Count}");
-        sb.AppendLine($"- 标注总数：{s.Pages.Sum(p => p.Annotations?.Count ?? 0)}");
+        sb.AppendLine($"- 用户层标注：{s.Pages.Sum(p => p.Annotations?.Count ?? 0)}");
+        sb.AppendLine($"- AI 层标注：{s.Pages.Sum(p => p.LlmAnnotations?.Count ?? 0)}");
         sb.AppendLine($"- 导出时间：{DateTimeOffset.UtcNow:O}");
         sb.AppendLine();
 
@@ -111,6 +112,19 @@ public static class SessionExporter
                 sb.AppendLine("### 文字批注全文");
                 sb.AppendLine();
                 foreach (var t in texts) sb.AppendLine($"> {t.Text!.Replace("\n", "\n> ")}");
+                sb.AppendLine();
+            }
+
+            // AI 层标注（LLM 生成，Layer=1）：与用户层分列展示，避免混淆来源。
+            var llm = page.LlmAnnotations ?? new List<AnnotationDto>();
+            if (llm.Count > 0)
+            {
+                sb.AppendLine("### AI 层标注");
+                sb.AppendLine();
+                sb.AppendLine("| # | 类型 | 颜色 | 粗细 | 几何 | 文字 |");
+                sb.AppendLine("|---|------|------|------|------|------|");
+                for (int j = 0; j < llm.Count; j++)
+                    sb.AppendLine($"| {j + 1} | {llm[j].Kind} | #{ArgbHex(llm[j].ColorArgb)} | {llm[j].Size} | {Describe(llm[j])} | {Esc(llm[j].Text)} |");
                 sb.AppendLine();
             }
 

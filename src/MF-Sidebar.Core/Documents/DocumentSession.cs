@@ -32,6 +32,12 @@ public sealed class PageRecord
     public string Notes { get; set; } = "";
 
     public List<AnnotationDto> Annotations { get; set; } = new();
+
+    /// <summary>
+    /// LLM 生成层标注（Layer=1）。与用户层 Annotations 物理隔离，便于「清除 AI 层」
+    /// 与导出分列。旧 sidecar 无此字段时反序列化为 new()（SchemaVersion 保持 1 兼容）。
+    /// </summary>
+    public List<AnnotationDto> LlmAnnotations { get; set; } = new();
 }
 
 /// <summary>最近会话菜单项 / 面板摘要用的轻量视图。</summary>
