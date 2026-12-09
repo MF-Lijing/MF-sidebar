@@ -19,6 +19,8 @@ public partial class LecturePanel : Window
     private CancellationTokenSource? _cts;
     private bool _busy;
     private bool _syncing;
+    // Refresh/FillDeckList 会程序化改 ItemsSource/SelectedIndex，期间抑制「选中即打开」，避免刷新弹浏览器。
+    private bool _suppressDeckOpen;
 
     public LecturePanel(LectureController controller)
     {
@@ -67,9 +69,14 @@ public partial class LecturePanel : Window
             .OrderBy(f => f)
             .ToList();
         int prev = DeckList.SelectedIndex;
-        DeckList.ItemsSource = names;
-        if (prev >= 0 && prev < names.Count) DeckList.SelectedIndex = prev;
-        else if (names.Count > 0) DeckList.SelectedIndex = 0;
+        _suppressDeckOpen = true;
+        try
+        {
+            DeckList.ItemsSource = names;
+            if (prev >= 0 && prev < names.Count) DeckList.SelectedIndex = prev;
+            else if (names.Count > 0) DeckList.SelectedIndex = 0;
+        }
+        finally { _suppressDeckOpen = false; }
         FillCardList();
     }
 
@@ -96,15 +103,22 @@ public partial class LecturePanel : Window
 
     // ---------- 列表交互 ----------
     private void DeckList_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
-        => FillCardList();
+    {
+        FillCardList();
+        // 选中①即自动用系统浏览器打开（用户 m0930 选择）。刷新引起的程序化选中已被抑制。
+        if (!_suppressDeckOpen) OpenSelectedDeck();
+    }
 
     private void CardList_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
         => CardBody.Text = (CardList.SelectedItem as CueCard)?.Body ?? "";
 
     private void Refresh_Click(object sender, RoutedEventArgs e)
-        => Refresh("已刷新讲义列表。");
+        => Refresh("已刷新讲义列表（不会自动打开讲义）。");
 
-    private void OpenDeck_Click(object sender, RoutedEventArgs e)
+    private void OpenDeck_Click(object sender, RoutedEventArgs e) => OpenSelectedDeck();
+
+    /// <summary>打开①当前选中的讲义文件，并把结果写入状态行。</summary>
+    private void OpenSelectedDeck()
     {
         string? deck = DeckList.SelectedItem as string;
         if (string.IsNullOrEmpty(deck)) { SetStatus("请先在左侧选择一个讲义文件。"); return; }

@@ -105,13 +105,42 @@ public sealed class LectureController
         if (!File.Exists(full)) return "文件不存在，请手动确认：" + full;
         try
         {
+            // HTML/HTM 显式启动现代浏览器（绕开 .html 常关联的已退役 IE），仍不内嵌渲染；
+            // PPT/PDF 或本机无浏览器时回退系统默认关联（PowerPoint / 阅读器）。
+            string? browser = LectureBrowser.Resolve(full);
+            if (browser is not null)
+            {
+                var psi = new ProcessStartInfo(browser) { UseShellExecute = false };
+                psi.ArgumentList.Add(full);
+                Process.Start(psi);
+                string via = "已用 " + Path.GetFileName(browser) + " 打开：" + card.FileName +
+                             "（在系统浏览器窗口查看；工具不内嵌浏览器、不渲染讲义）。";
+                Log(via);
+                return via;
+            }
             Process.Start(new ProcessStartInfo(full) { UseShellExecute = true });
-            return "已交给系统默认程序打开：" + card.FileName + "（工具不解析其内容）";
+            string shell = "已交给系统默认程序打开：" + card.FileName + "（工具不解析其内容）。";
+            Log(shell);
+            return shell;
         }
         catch (Exception ex)
         {
-            return "未找到可打开该文件的程序，请手动双击：" + full + "（" + ex.Message + "）";
+            string fail = "未找到可打开该文件的程序，请手动双击：" + full + "（" + ex.Message + "）";
+            Log(fail);
+            return fail;
         }
+    }
+
+    /// <summary>把打开结果写入 exe 同目录日志（U 盘便携），便于现场诊断「点了没反应」。</summary>
+    private static void Log(string msg)
+    {
+        try
+        {
+            File.AppendAllText(
+                Path.Combine(AppContext.BaseDirectory, "mfs_log.txt"),
+                $"{DateTime.Now:HH:mm:ss.fff} LectureOpen {msg}{Environment.NewLine}");
+        }
+        catch { /* 日志失败绝不影响打开讲义 */ }
     }
 
     // ---------- 计时 ----------

@@ -52,8 +52,12 @@
             </DockPanel>
         </Grid>
 
-        <Button Grid.Row="2" x:Name="BtnOpenDeck" Content="用系统默认程序打开所选讲义（交浏览器 / PowerPoint，工具不渲染）"
-                HorizontalAlignment="Left" Margin="0,0,0,8" Padding="8,3" Click="OpenDeck_Click"/>
+        <StackPanel Grid.Row="2" Margin="0,0,0,8">
+            <Button x:Name="BtnOpenDeck" Content="用系统默认程序打开所选讲义（交浏览器 / PowerPoint）"
+                    HorizontalAlignment="Left" Padding="8,3" Click="OpenDeck_Click"/>
+            <TextBlock Text="提示：单击左侧①任一讲义文件即自动用系统浏览器打开；工具不内嵌浏览器，讲义画面在独立窗口显示，本面板只显示提示卡文字。"
+                       Foreground="#2E7CF6" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0"/>
+        </StackPanel>
 
         <!-- 计时与进度 -->
         <GroupBox Grid.Row="3" Header="讲课计时与进度" Padding="6">
