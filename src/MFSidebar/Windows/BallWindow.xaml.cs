@@ -53,6 +53,8 @@ public partial class BallWindow : Window
     public event Action<bool>? LectureLaserRequested;
     public event Action? LectureKeyPointsRequested;
     public event Action? LectureConfigDirRequested;
+    /// <summary>请求把聚光灯/激光笔同步指示到投影屏（第二屏）。</summary>
+    public event Action<bool>? LectureProjectionRequested;
 
     private const int HOTKEY_ID = 1;
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -258,6 +260,12 @@ public partial class BallWindow : Window
 
     private void LectureConfigDir_Click(object sender, RoutedEventArgs e)
         => LectureConfigDirRequested?.Invoke();
+
+    private void LectureProjection_Click(object sender, RoutedEventArgs e)
+        => LectureProjectionRequested?.Invoke(LectureProjectionItem.IsChecked);
+
+    /// <summary>把投影屏同步指示的持久化状态回填到菜单勾选（App.OnStartup 调用）。</summary>
+    public void SetProjectionChecked(bool on) => LectureProjectionItem.IsChecked = on;
 
     /// <summary>用最近会话列表填充「最近会话」子菜单（App 在开始/结束/切页后调用）。</summary>
     public void SetRecentSessions(IReadOnlyList<SessionSummary> items)

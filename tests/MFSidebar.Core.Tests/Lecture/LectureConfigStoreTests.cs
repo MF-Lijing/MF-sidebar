@@ -94,6 +94,21 @@ public class LectureConfigStoreTests
     }
 
     [Fact]
+    public void ProjectionEnabled_roundtrips_and_defaults_to_off()
+    {
+        Assert.False(new LectureConfig().ProjectionEnabled); // 默认关闭：不占用投影屏
+        string d = NewDir();
+        try
+        {
+            string p = Path.Combine(d, "lecture.json");
+            LectureConfigStore.SaveTo(p, new LectureConfig { ProjectionEnabled = true });
+            var got = LectureConfigStore.LoadFrom(p, _ => null);
+            Assert.True(got.ProjectionEnabled);
+        }
+        finally { Directory.Delete(d, recursive: true); }
+    }
+
+    [Fact]
     public void ConfigPath_is_next_to_executable_and_named_lecture_json()
     {
         string p = LectureConfigStore.ConfigPath;

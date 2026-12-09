@@ -81,7 +81,9 @@
                       Checked="Spotlight_Changed" Unchecked="Spotlight_Changed"/>
             <CheckBox x:Name="ChkLaser" Content="激光笔红点" Margin="0,0,16,0"
                       Checked="Laser_Changed" Unchecked="Laser_Changed"/>
-            <TextBlock Text="（导出快照时自动临时关闭，不烤进图片）" Foreground="#888888" FontSize="11" VerticalAlignment="Center"/>
+            <CheckBox x:Name="ChkProjection" Content="投影屏同步指示" Margin="0,0,16,0"
+                      Checked="Projection_Changed" Unchecked="Projection_Changed"/>
+            <TextBlock Text="（勾选即自动显示、无需展开标注层；导出快照时自动临时关闭）" Foreground="#888888" FontSize="11" VerticalAlignment="Center"/>
         </StackPanel>
 
         <!-- P1：讲解要点 -->

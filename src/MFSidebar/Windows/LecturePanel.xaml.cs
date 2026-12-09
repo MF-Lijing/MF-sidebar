@@ -43,10 +43,11 @@ public partial class LecturePanel : Window
         RefreshTimer();
         SyncToggles();
         string? err = _controller.StorageError;
+        string indicator = _controller.IndicatorStatus();
         StatusText.Text = err is not null
             ? $"⚠ 配置目录不可写：{err}（请换可写 U 盘或设置 MF_LECTURE_CONFIG）"
-            : (message ?? status);
-        if (message != null) SetStatus(message);
+            : $"{message ?? status}  {indicator}";
+        if (message != null) SetStatus($"{message}  {indicator}");
     }
 
     public void SetStatus(string text) => StatusText.Text = text;
@@ -57,6 +58,7 @@ public partial class LecturePanel : Window
         _syncing = true;
         ChkSpotlight.IsChecked = _controller.SpotlightOn;
         ChkLaser.IsChecked = _controller.LaserOn;
+        ChkProjection.IsChecked = _controller.ProjectionOn;
         _syncing = false;
     }
 
@@ -165,6 +167,13 @@ public partial class LecturePanel : Window
     {
         if (_syncing) return;
         _controller.SetLaser(ChkLaser.IsChecked == true);
+    }
+
+    private void Projection_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_syncing) return;
+        _controller.ForceProjection(ChkProjection.IsChecked == true);
+        SetStatus(_controller.IndicatorStatus());
     }
 
     // ---------- P1 讲解要点 ----------

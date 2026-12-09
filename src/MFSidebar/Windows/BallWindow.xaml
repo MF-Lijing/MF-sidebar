@@ -56,6 +56,7 @@
                     <Separator/>
                     <MenuItem Header="生成讲解要点…" Click="LectureKeyPoints_Click"/>
                     <MenuItem Header="设置讲义目录…" Click="LectureConfigDir_Click"/>
+                    <MenuItem x:Name="LectureProjectionItem" Header="投影屏同步指示（第二屏）" IsCheckable="True" Click="LectureProjection_Click"/>
                 </MenuItem>
                 <Separator/>
                 <MenuItem Header="操作提示：" IsEnabled="False" Foreground="#666666"/>

@@ -85,10 +85,17 @@ public partial class App : Application
             ShowLecturePanel("点「生成讲解要点」即可基于本页标注/备注生成口述要点（需先在 AI 面板配置 LLM）。");
         _ball.LectureConfigDirRequested += () =>
             ShowLecturePanel("点「配置讲义目录…」选择存放 HTML/PPT/PDF 的文件夹；工具只列清单、交系统程序打开，不解析内容。");
+        _ball.LectureProjectionRequested += on =>
+        {
+            _lectureController?.ForceProjection(on);
+            _lecturePanel?.SyncToggles();
+        };
 
         InitNative();
 
         RefreshRecentSessions();
+        // 回填投影屏同步指示的持久化勾选状态（不触发 Click，仅同步显示）。
+        _ball.SetProjectionChecked(_lectureController?.ProjectionOn ?? false);
         _ball.Show();
     }
 

@@ -124,4 +124,39 @@ public class LectureP0ChainTests
         }
         finally { Directory.Delete(dir, recursive: true); }
     }
+
+    /// <summary>
+    /// 多屏镜像链路（选项 2 的 Core 侧验证，不依赖 WPF 宿主、不启动窗口）：
+    /// 主屏在右侧 (1920,0)、投影屏在左侧负坐标 (-1600,0)；光标落在投影屏中央时，
+    /// 以「光标所在屏」为源算相对比例，再把同一比例投影到两块屏，挖洞始终落在各自窗口内。
+    /// </summary>
+    [Fact]
+    public void Indicator_map_mirrors_cursor_across_projection_and_presenter()
+    {
+        var presenter = (Left: 0, Top: 0, Width: 1920, Height: 1080);            // 主讲屏
+        var projection = (Left: -1600, Top: 0, Width: 1600, Height: 900);         // 投影屏（负坐标）
+        int cx = -800, cy = 450;                                                    // 投影屏正中
+
+        Assert.False(LectureIndicatorMap.IsInside(cx, cy, presenter));
+        Assert.True(LectureIndicatorMap.IsInside(cx, cy, projection));
+
+        var (fx, fy) = LectureIndicatorMap.Fraction(cx, cy, projection);
+        Assert.InRange(fx, 0.49, 0.51);
+        Assert.InRange(fy, 0.49, 0.51);
+
+        double dip = 1.0; // 100% 缩放：物理像素 == DIP
+        var onProjection = LectureIndicatorMap.FromFraction(fx, fy, projection, dip);
+        Assert.InRange(onProjection.X, 799, 801);
+        Assert.InRange(onProjection.Y, 449, 451);
+
+        var onPresenter = LectureIndicatorMap.FromFraction(fx, fy, presenter, dip);
+        Assert.InRange(onPresenter.X, 959, 961);   // 同比例 → 1920 宽的主屏正中
+        Assert.InRange(onPresenter.Y, 539, 541);
+
+        // 窗口边界换算含负原点，尺寸为正，保证 WPF 窗口能盖住投影屏。
+        var wb = LectureIndicatorMap.WindowBounds(projection, dip);
+        Assert.Equal(-1600, wb.Left);
+        Assert.Equal(1600, wb.Width);
+        Assert.Equal(900, wb.Height);
+    }
 }
