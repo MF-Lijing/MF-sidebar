@@ -66,7 +66,19 @@ Phase 2 已批准「覆盖阅读器（推荐）」= **不内置渲染器、不�
 
 现有 `src/MF-Sidebar.Core/Settings/SettingsStore.cs` 写 `HKCU\Software\MF-Sidebar`，换讲台电脑即丢，与上一轮「标注必须留在 U 盘」冲突。Phase 3 的 `llm.json` 与 Phase 4 的 `lecture.json` 一律 `Path.Combine(AppContext.BaseDirectory, ...)`；`AppContext.BaseDirectory` 已实测等于 exe 所在目录。`lecture.json` 加入 `.gitignore`。
 
-### 3.6 范围与优先级
+### 3.6 用户审阅决议（2026-12-09，已批准）
+
+用户原话：「保证U盘便携性优先，其他均同意。1. 工具不内嵌渲染、不引入 WebView。利用现场电脑的浏览器进行阅读，如果出现不能调用或未安装浏览器（概率很低），则提示即可。仅不能代开文档。不能全局锁死，就是可以降低标准。2. 同1处理；3. 同意；4. 同意；」
+
+据此锁定，本节优先于 §3.2–§3.5 的措辞：
+
+- **治理原则（最高优先级）**：U 盘便携性优先。所有配置、`llm.json` / `lecture.json` / `cue-cards.md` / `sessions\` / `mfs_log.txt` 一律落 exe 同目录，随盘带走；绝不因任何降级分支静默回退到 C 盘或注册表。
+- **修正 1 批准并补充降级**：不内嵌渲染、不引入 WebView 确认成立；「选择打开」用 `Process.Start(UseShellExecute=true)` 交现场电脑系统默认浏览器。**若浏览器无法调用或未安装（低概率），仅给出中文提示即可（「请手动双击讲义文件」），不得全局锁死/硬失败整个应用**——这是允许的「降低标准」：功能局部降级，其余讲课功能照常可用。
+- **修正 2 同修正 1 处理**：PPTX/PDF 仍只列文件名 + 系统程序打开、不解析内容；系统程序（PowerPoint/PDF 阅读器）缺失时同样只提示、不锁死，不引入 OpenXML/COM/PDF 库。
+- **修正 3、4 批准**：两层列表 + 本地目录优先；配置不进注册表。
+- 「仅不能代开文档」按工程含义落实为：工具**只做「提示用户手动打开」这一件事的降级**，不接管阅读器、不代为渲染、不因打开失败阻断其它功能。
+
+### 3.7 范围与优先级
 
 五项全选使 Phase 4 成为最大一期。按依赖分级：
 
@@ -161,8 +173,8 @@ src/MFSidebar/Drawing/
 1. 悬浮球 →「讲课增强」→「选择讲义目录…」：`SaveFileDialog` 取所选路径的目录部分（与 Phase 3 `ExportSession` 同一手法，规避未验证的 `OpenFolderDialog`），写入 `lecture.json` 的 `lectureDir`。**不扫描全盘、不猜路径。**
 2. 「讲义与提示卡…」打开 `LecturePanel`：第一层列出该目录下 `*.html;*.htm;*.pptx;*.ppt;*.pdf` 文件名 + 大小 + 修改时间。
 3. 选中 HTML → 第二层列出 `pNN` + `data-title` 页级提示卡；选中某页 → 把标题/备注显示到提示卡正文区（**不跳转外部讲义内部**）。
-4. 选中任意条目 →「打开」→ `Process.Start(UseShellExecute=true)` 交系统默认程序；工具不渲染、不接管。
-5. 选中 PPTX/PDF → 只列条目、只打开、不解析内容。
+4. 选中任意条目 →「打开」→ `Process.Start(UseShellExecute=true)` 交系统默认浏览器 / PowerPoint / PDF 阅读器；工具不渲染、不接管。**打开失败（无浏览器/无 Office/无关联程序）时按 §3.6 降级：仅状态行中文提示「请手动双击讲义文件」，不抛异常、不弹阻断对话框、不锁死其余讲课功能。**
+5. 选中 PPTX/PDF → 只列条目、只打开、不解析内容；系统程序缺失同第 4 步降级。
 6. `LectureUrl` 为可选字段，默认空；非空时必须先离线缓存到本地 `lectureDir` 才出现在列表，现场无网不影响 P0。
 
 HTML 解析锚点（已核实）：`<section class="slide" data-slide-id="pNN" data-title="...">`、`<h1 class="pt">`、`const SPEAKER_NOTES = [];`、`check_deck.py` 的 `re.findall(r'data-slide-id="p(\d{2})"')`。解析容错：缺 `data-title` 用「第 NN 页」；零 `section` 降级为单文件条目；不执行脚本、不请求外部 CDN（`html-spec.md` 约定无外部 CDN）。
@@ -209,7 +221,7 @@ HTML 解析锚点（已核实）：`<section class="slide" data-slide-id="pNN" d
 | 讲义目录不存在 / 无权限 | 状态行中文提示 + 不创建目录；列表为空 |
 | 目录内无白名单文件 | 状态行「未发现讲义文件」；不报错 |
 | HTML 零 `section` / 缺 `data-title` | 降级单文件条目 / 用「第 NN 页」；不阻断 |
-| 外部程序打开失败 | 状态行显示异常摘要，建议手动双击文件 |
+| 外部程序打开失败（无浏览器/Office） | 按 §3.6 降级：仅状态行中文提示「请手动双击讲义文件」，**不抛异常、不锁死应用**；其它讲课功能照常 |
 | `lecture.json` 损坏 / 不可写 | 复制 `.bak` + 默认配置 + 状态行告警 |
 | 显示器被拔 / DPI 变化 | 面板按 `MonitorRouter`/`DpiHelper` 重新定位；越界夹到主讲屏内 |
 | LLM 未配置 / 离线（P1） | P1 按钮置灰 + 提示；P0 不受影响 |

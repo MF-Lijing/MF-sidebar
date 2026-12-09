@@ -30,6 +30,7 @@ Phase 1 交付单一解决方案（WPF 宿主 + `Sniplite.Native.dll`）与十�
 | D8 | LLM 回写层与用户层物理隔离：独立 `PageRecord.LlmAnnotations` 字段，`Layer=1`；`SchemaVersion` 保持 1 以兼容既有 sidecar | 本轮设计 |
 | D9 | 保持 Phase 1/2 全部已发布行为无回归（v0.0.2 手写感形状、思源字体、可拖动输入框、U 盘便携） | 上游 §8 验收门槛 |
 | D10 | 不修改 `AnnotationCanvas.cs` 的绘制与提交逻辑 | Phase 2 既定约束 |
+| D11 | **U 盘便携性为最高治理优先级（用户审阅 2026-12-09 确认）**：`llm.json` / `sessions\` / `mfs_log.txt` 一律落 exe 同目录，随盘带走；任何降级分支（配置损坏/不可写/调用失败）都绝不静默回退 C 盘或注册表，只给中文提示并允许功能局部降级、不锁死应用 | 用户 m0739 审阅决议 |
 
 ## 3. 目标与非目标
 
