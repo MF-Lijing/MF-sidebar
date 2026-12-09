@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Threading;
+using MFSidebar.Core.Display;
 using MFSidebar.Core.Lecture;
 using MFSidebar.Core.Llm;
 using MFSidebar.Documents;
@@ -16,12 +17,15 @@ namespace MFSidebar.Lecture;
 /// Phase 4 讲课增强编排（宿主层）：讲义两层列表、计时、聚光灯/激光笔、讲解要点(P1)。
 /// 全部配置落 exe 同目录 lecture.json（U 盘便携）；打开讲义交系统默认程序、失败仅降级提示，绝不锁死。
 /// 通用 LLM 问答复用 Phase 3 LlmController.AskAsync；未配置时讲解要点给出中文降级提示。
+/// 聚光灯/激光笔改由独立穿透指示窗口（LectureIndicatorService）承载：开关即自动显示并跟随鼠标，
+/// 不依赖标注覆盖层的展开/穿透状态，浏览器交互不受影响。
 /// </summary>
 public sealed class LectureController
 {
     private readonly SessionController _session;
     private readonly LlmController? _llm;
     private readonly OverlayWindow _overlay;
+    private readonly LectureIndicatorService _indicator;
     private readonly LectureTimerState _timer = new();
     private readonly DispatcherTimer _tick;
     private LectureConfig _config;
@@ -37,7 +41,13 @@ public sealed class LectureController
         _overlay = overlay;
         _config = LectureConfigStore.Load();
         _timer.TotalMinutes = _config.TotalMinutes > 0 ? _config.TotalMinutes : 45;
+        _indicator = new LectureIndicatorService(() =>
+        {
+            try { return DpiHelper.Scale(DpiHelper.GetDpi(_overlay.Handle)); }
+            catch { return 1.0; }
+        });
         ApplyCanvasConfig();
+        _indicator.ApplyConfig(_config);
 
         _tick = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _tick.Tick += (_, _) =>
@@ -56,9 +66,11 @@ public sealed class LectureController
 
     public LectureTimerState Timer => _timer;
 
-    /// <summary>画布当前聚光灯/激光笔开关态（供面板复选框与右键菜单同步）。</summary>
-    public bool SpotlightOn => _overlay.Canvas.SpotlightEnabled;
-    public bool LaserOn => _overlay.Canvas.LaserEnabled;
+    /// <summary>指示层聚光灯/激光笔开关态（供面板复选框与右键菜单同步）。</summary>
+    public bool SpotlightOn => _indicator.SpotlightOn;
+    public bool LaserOn => _indicator.LaserOn;
+    public bool ProjectionOn => _indicator.ProjectionOn;
+    public string IndicatorStatus() => _indicator.Status();
 
     public void SaveConfig(LectureConfig cfg)
     {
@@ -66,6 +78,7 @@ public sealed class LectureController
         LectureConfigStore.Save(cfg);
         _timer.TotalMinutes = cfg.TotalMinutes > 0 ? cfg.TotalMinutes : 45;
         ApplyCanvasConfig();
+        _indicator.ApplyConfig(cfg);
         RefreshCards();
         StateChanged?.Invoke();
     }
@@ -150,17 +163,33 @@ public sealed class LectureController
     public void StopTimer() { if (_tick.IsEnabled) _tick.Stop(); }
     public string TimerText() => (_timer.Running ? "▶ " : "⏸ ") + _timer.RemainingText();
 
-    // ---------- 聚光灯 / 激光笔（只改画布 additive 属性，不触碰绘制分派）----------
+    // ---------- 聚光灯 / 激光笔：委托独立穿透指示窗口（开关即自动显示并跟随鼠标）----------
     public void SetSpotlight(bool on)
     {
-        _overlay.Canvas.SpotlightEnabled = on;
-        _overlay.Canvas.InvalidateVisual();
+        _indicator.SetSpotlight(on);
+        StateChanged?.Invoke();
     }
 
     public void SetLaser(bool on)
     {
-        _overlay.Canvas.LaserEnabled = on;
-        _overlay.Canvas.InvalidateVisual();
+        _indicator.SetLaser(on);
+        StateChanged?.Invoke();
+    }
+
+    /// <summary>投影屏同步指示开关（选项 2），立即生效并持久化到 lecture.json。</summary>
+    public void ForceProjection(bool on)
+    {
+        _indicator.ForceProjection(on);
+        _config.ProjectionEnabled = on;
+        try { LectureConfigStore.Save(_config); } catch { /* 保存失败不影响本次开关 */ }
+        StateChanged?.Invoke();
+    }
+
+    /// <summary>关机：停计时与轮询、关闭全部指示窗口（App.OnExit 调用）。</summary>
+    public void Shutdown()
+    {
+        StopTimer();
+        _indicator.Shutdown();
     }
 
     // ---------- P1：标注生成讲解要点（复用 Phase 3 通用问答）----------
@@ -196,6 +225,8 @@ public sealed class LectureController
 
     private void ApplyCanvasConfig()
     {
+        // 覆盖层画布仍保留同样的半径/暗度/红点配置：其 ExportSnapshot 的临时关闭守卫照旧有效，
+        // 且旧标注绘制零回归；真正显示的聚光灯/红点由 _indicator 的独立窗口承载。
         var c = _overlay.Canvas;
         c.SpotlightRadius = _config.SpotlightRadius > 0 ? _config.SpotlightRadius : 160;
         c.DimOpacity = _config.DimOpacity;

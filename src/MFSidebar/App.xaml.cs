@@ -133,7 +133,8 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
-        try { _lectureController?.StopTimer(); } catch { }
+        // 关闭独立指示窗口 + 停计时/光标轮询（不依赖覆盖层状态）
+        try { _lectureController?.Shutdown(); } catch { }
         try { _sessionController?.Shutdown(); } catch { }
         NativeBootstrap.Shutdown();
         base.OnExit(e);

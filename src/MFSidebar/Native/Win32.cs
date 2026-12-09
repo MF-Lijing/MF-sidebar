@@ -39,6 +39,18 @@ internal static class Win32
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
+    // --- 全局光标位置（虚拟桌面物理坐标，可含负值；供指示层轮询跟随）---
+    [StructLayout(LayoutKind.Sequential)]
+    public struct POINT
+    {
+        public int X;
+        public int Y;
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetCursorPos(out POINT lpPoint);
+
     /// <summary>
     /// 开启/关闭点击穿透。开启后鼠标事件直接穿过窗口到达下层应用。
     /// </summary>

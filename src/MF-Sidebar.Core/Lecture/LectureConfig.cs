@@ -26,6 +26,9 @@ public sealed class LectureConfig
     /// <summary>激光笔红点直径（DIP）。</summary>
     public double LaserPointSize { get; set; } = 6;
 
+    /// <summary>聚光灯/激光笔是否同步指示到除主讲屏外的其它屏幕（投影屏）。</summary>
+    public bool ProjectionEnabled { get; set; } = false;
+
     /// <summary>讲义文件白名单（分号分隔）。</summary>
     public string FileWhitelist { get; set; } = "*.html;*.htm;*.pptx;*.ppt;*.pdf";
 
