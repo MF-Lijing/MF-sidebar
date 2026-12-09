@@ -50,7 +50,9 @@ public sealed class SessionController
         string pageId = _service.CurrentPageId ?? "（未登记）";
         var page = _service.CurrentPageId == null ? null : _service.GetPage(_service.CurrentPageId);
         int pageAnnos = page?.Annotations?.Count ?? 0;
+        int pageLlm = page?.LlmAnnotations?.Count ?? 0;
         int total = s.Pages.Sum(p => p.Annotations?.Count ?? 0);
+        int totalLlm = s.Pages.Sum(p => p.LlmAnnotations?.Count ?? 0);
         int notesLen = page?.Notes?.Length ?? 0;
         string storage = _storageError is null
             ? $"存储目录：{_service.Store.Root}（随 U 盘带走）"
@@ -58,8 +60,8 @@ public sealed class SessionController
         return $"文档：{s.DisplayName}\n" +
                $"会话 ID：{s.DocId}\n" +
                $"源文件：{s.SourcePath ?? "（临时会话，无源文件）"}\n" +
-               $"页数：{s.Pages.Count}　总标注：{total}\n" +
-               $"当前页：{pageId}　本页标注：{pageAnnos}　本页备注：{notesLen} 字\n" +
+                $"页数：{s.Pages.Count}　用户标注：{total}　AI 标注：{totalLlm}\n" +
+                $"当前页：{pageId}　本页标注：{pageAnnos}　AI 标注：{pageLlm}　本页备注：{notesLen} 字\n" +
                storage + "\n" +
                "提示：不解析 PDF；在下方可直接编写本页备注，按 Alt+Z / 点击悬浮球展开标注层后可用 T 工具写字。";
     }
@@ -159,8 +161,12 @@ public sealed class SessionController
         string? pageId = _service.CurrentPageId;
         if (s == null || pageId == null) return;
 
+        // 用户层(Layer=0)与 AI 生成层(Layer=1)物理隔离，分别写入两个集合。
         var dtos = AnnotationBinder.BindAll(_overlay.Canvas.Annotations, s.DocId, pageId);
         _service.BindAndStore(pageId, dtos);
+        var pageNow = _service.GetPage(pageId);
+        if (pageNow != null)
+            pageNow.LlmAnnotations = AnnotationBinder.BindLlm(_overlay.Canvas.Annotations, s.DocId, pageId);
 
         if (renderOverlay)
         {
@@ -187,12 +193,20 @@ public sealed class SessionController
         if (pageId != null)
         {
             var page = _service.GetPage(pageId);
-            if (page?.Annotations != null)
-                foreach (var dto in page.Annotations)
+            if (page != null)
+            {
+                // 先用户层，再 AI 生成层；旧 sidecar 无 LlmAnnotations 时视为空。
+                foreach (var dto in page.Annotations ?? new List<AnnotationDto>())
                 {
                     var a = AnnotationMapper.FromDto(dto);
                     if (a != null) items.Add(a);
                 }
+                foreach (var dto in page.LlmAnnotations ?? new List<AnnotationDto>())
+                {
+                    var a = AnnotationMapper.FromDto(dto);
+                    if (a != null) items.Add(a);
+                }
+            }
         }
         _overlay.LoadAnnotations(items);
     }
@@ -229,6 +243,69 @@ public sealed class SessionController
 
     /// <summary>最近会话列表（悬浮球菜单用）。</summary>
     public List<SessionSummary> Recent() => _service.Store.ListRecent(8);
+
+    // ---------- Phase 3：供 LlmController 使用的会话上下文与生成层操作 ----------
+
+    /// <summary>当前页用户层标注 + 本页备注 + 画布尺寸（供 LLM 提示构建）。只取用户层，不把 AI 层回灌给模型。</summary>
+    public (List<AnnotationDto> Annotations, string Notes, int Width, int Height) CurrentPageContext()
+    {
+        var s = _service.Session;
+        string? pageId = _service.CurrentPageId;
+        if (s == null || pageId == null) return (new List<AnnotationDto>(), "", 0, 0);
+        var annos = AnnotationBinder.BindAll(_overlay.Canvas.Annotations, s.DocId, pageId);
+        var page = _service.GetPage(pageId);
+        int w = page?.Width > 0 ? page.Width : _overlay.PresenterBounds.Width;
+        int h = page?.Height > 0 ? page.Height : _overlay.PresenterBounds.Height;
+        return (annos, page?.Notes ?? "", w, h);
+    }
+
+    /// <summary>把 LLM 生成的 DTO 强制标记为 Layer=1 后加入画布并落盘，返回成功加入条数。</summary>
+    public int AddLlmAnnotations(IEnumerable<AnnotationDto> dtos)
+    {
+        if (!Active) return 0;
+        var s = _service.Session;
+        string? pageId = _service.CurrentPageId;
+        if (s == null || pageId == null) return 0;
+        int n = 0;
+        foreach (var dto in dtos)
+        {
+            dto.DocId = s.DocId;
+            dto.PageId = pageId;
+            dto.Layer = 1;
+            var a = AnnotationMapper.FromDto(dto);
+            if (a == null) continue;
+            _overlay.Canvas.Annotations.Add(a);
+            n++;
+        }
+        if (n > 0)
+        {
+            _overlay.Canvas.InvalidateVisual();
+            Flush(renderOverlay: false);
+        }
+        return n;
+    }
+
+    /// <summary>只清除画布上的 AI/其他生成层标注（Layer!=0），用户标注保持不变。</summary>
+    public int ClearLlmAnnotations()
+    {
+        if (!Active) return 0;
+        int removed = _overlay.Canvas.Annotations.RemoveAll(a => a.Layer != 0);
+        if (removed > 0)
+        {
+            _overlay.Canvas.InvalidateVisual();
+            Flush(renderOverlay: false);
+        }
+        return removed;
+    }
+
+    /// <summary>把 AI 回答追加写入本页备注并落盘（供「写入本页备注」按钮）。</summary>
+    public void AppendToNotes(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
+        string cur = CurrentNotes();
+        SetNotes(string.IsNullOrWhiteSpace(cur) ? text : cur + "\n\n" + text);
+        Flush(renderOverlay: false);
+    }
 
     private void EnsureTimer()
     {
