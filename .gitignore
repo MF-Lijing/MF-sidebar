@@ -1,0 +1,26 @@
+# Build outputs
+bin/
+obj/
+publish/
+*.user
+*.suo
+
+# Publish output (green exe is redistributed separately)
+MF-Sidebar.exe
+
+# VS
+.vs/
+*.userprefs
+
+# Logs
+*.log
+
+# Worktrees
+.worktrees/
+
+# Portable runtime state (all live next to MF-Sidebar.exe, travel with the USB drive)
+llm.json
+lecture.json
+sessions/
+mfs_log.txt
+cue-cards.md
